@@ -63,19 +63,9 @@ def _get_quasi_diag(link: np.ndarray) -> list[int]:
     list[int]
         Ordered list of original asset indices (leaves of the dendrogram).
     """
-    n = int(link[-1, 3])  # total number of original observations
-    n_leaves = int(link[-1, 3] - link.shape[0])
+    from scipy.cluster.hierarchy import leaves_list
 
-    # Index: leaf nodes are 0..n_leaves-1, internal nodes are n_leaves..n-1
-    cluster_map: dict[int, list[int]] = {i: [i] for i in range(n_leaves)}
-
-    for i, row in enumerate(link):
-        left, right = int(row[0]), int(row[1])
-        node_id = n_leaves + i
-        cluster_map[node_id] = cluster_map.pop(left, [left]) + cluster_map.pop(right, [right])
-
-    # The last merge gives the full ordered list
-    return list(cluster_map[n_leaves + len(link) - 1])
+    return leaves_list(link).tolist()
 
 
 # ── Recursive bisection allocation ──────────────────────────────────────────
