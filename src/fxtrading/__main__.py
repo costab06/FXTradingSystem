@@ -17,12 +17,13 @@ def main():
     p.add_argument("--nnsd-url", default="http://127.0.0.1:8081")
     p.add_argument("--nnsd-mount", default="/opt/neural/data")
     p.add_argument("--net-id", type=int, default=1)
-    p.add_argument("--target", choices=["level", "change"], default="level")
+    p.add_argument("--target", choices=["level", "change", "spread"], default="level")
     p.add_argument("--correction", choices=["none", "fdr_bh", "fdr_by", "holm"], default="none")
     p.add_argument("--benchmarks", action="store_true")
     p.add_argument("--walk-forward", action="store_true")
     p.add_argument("--train-months", type=int, default=24)
     p.add_argument("--step-months", type=int, default=3)
+    p.add_argument("--no-validation", action="store_true", help="Continuous walk-forward test windows")
     args = parser.parse_args()
     if args.command is None:
         print(f"FXTradingSystem {__version__}")
@@ -33,7 +34,7 @@ def main():
     from .strategies.stat_arb.selection import UNIVERSE
     from .strategies.stat_arb.research import research
     dates = [pd.Timestamp(d) for d in (args.start, args.train_end, args.validation_end, args.end)]
-    if not dates[0] < dates[1] < dates[2] < dates[3] < pd.Timestamp.now(tz="UTC").tz_localize(None).normalize():
+    if not (dates[0] < dates[1] <= dates[2] < dates[3] < pd.Timestamp.now(tz="UTC").tz_localize(None).normalize()) or (dates[1] == dates[2] and not (args.walk_forward and args.no_validation)):
         parser.error("Require start < train-end < validation-end < end < today (UTC)")
     pairs = [p.upper() for p in (args.pairs or UNIVERSE)]
     if len(set(pairs)) != len(pairs) or len(pairs) < 2:
@@ -52,7 +53,7 @@ def main():
         if args.model == "nnsd":
             parser.error("Walk-forward currently supports the local tree only")
         result = walkforward(prices, args.train_end, args.output, args.train_months,
-                             args.step_months, args.target, args.correction)
+                             args.step_months, args.target, args.correction, no_validation=args.no_validation)
     else:
         result = research(prices, args.train_end, args.validation_end, args.output,
                           model, args.target, args.correction, args.benchmarks)
