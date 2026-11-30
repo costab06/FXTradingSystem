@@ -22,6 +22,9 @@ def configure(p):
     p.add_argument("--spread-bps", type=float, default=2.)
     p.add_argument("--commission-bps", type=float, default=0.)
     p.add_argument("--borrow-rate", type=float, default=0.)
+    p.add_argument("--rebalance-every", type=int, default=1)
+    p.add_argument("--min-trade", type=float, default=0.)
+    p.add_argument("--cash-rate", type=float, default=0.)
     p.add_argument("--cache", default="data/history")
 
 
@@ -52,7 +55,9 @@ def run(args, parser):
     valid = op.notna().all(axis=1)&cl.notna().all(axis=1)
     result = run_backtest(op.loc[valid],cl.loc[valid],strategy,capital=args.capital,
                           account=args.account.upper(),spread_bps=args.spread_bps,
-                          commission_bps=args.commission_bps,annual_borrow_rate=args.borrow_rate)
+                          commission_bps=args.commission_bps,annual_borrow_rate=args.borrow_rate,
+                          trading_start=args.train_end, rebalance_every=args.rebalance_every,
+                          min_trade=args.min_trade,cash_rate=args.cash_rate)
     output.mkdir(parents=True,exist_ok=False)
     result["equity"].to_csv(output/"equity.csv")
     result["trades"].to_csv(output/"trades.csv",index=False)
