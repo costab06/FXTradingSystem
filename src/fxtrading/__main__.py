@@ -24,7 +24,12 @@ def main():
     p.add_argument("--train-months", type=int, default=24)
     p.add_argument("--step-months", type=int, default=3)
     p.add_argument("--no-validation", action="store_true", help="Continuous walk-forward test windows")
+    from .backtest.cli import configure, run
+    configure(sub.add_parser("backtest", help="Run daily portfolio simulation"))
     args = parser.parse_args()
+    if args.command == "backtest":
+        run(args, parser)
+        return
     if args.command is None:
         print(f"FXTradingSystem {__version__}")
         return
