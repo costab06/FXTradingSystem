@@ -17,6 +17,12 @@ def main():
     p.add_argument("--nnsd-url", default="http://127.0.0.1:8081")
     p.add_argument("--nnsd-mount", default="/opt/neural/data")
     p.add_argument("--net-id", type=int, default=1)
+    p.add_argument("--target", choices=["level", "change"], default="level")
+    p.add_argument("--correction", choices=["none", "fdr_bh", "fdr_by", "holm"], default="none")
+    p.add_argument("--benchmarks", action="store_true")
+    p.add_argument("--walk-forward", action="store_true")
+    p.add_argument("--train-months", type=int, default=24)
+    p.add_argument("--step-months", type=int, default=3)
     args = parser.parse_args()
     if args.command is None:
         print(f"FXTradingSystem {__version__}")
@@ -41,7 +47,16 @@ def main():
     with httpx.Client(timeout=30) as client:
         provider = CachedDailyHistory(YahooDailyHistory(client), Path(args.cache))
         prices = price_matrix(provider, pairs, args.start, args.end)
-    print(json.dumps(research(prices, args.train_end, args.validation_end, args.output, model), indent=2))
+    if args.walk_forward:
+        from .strategies.stat_arb.walkforward import walkforward
+        if args.model == "nnsd":
+            parser.error("Walk-forward currently supports the local tree only")
+        result = walkforward(prices, args.train_end, args.output, args.train_months,
+                             args.step_months, args.target, args.correction)
+    else:
+        result = research(prices, args.train_end, args.validation_end, args.output,
+                          model, args.target, args.correction, args.benchmarks)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":
