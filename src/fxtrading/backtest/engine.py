@@ -33,14 +33,15 @@ def conversion(prices, account):
 
 def run_backtest(opens, closes, strategy, capital=100000., account="USD",
                  spread_bps=2., commission_bps=0., max_gross=1.,
-                 annual_borrow_rate=0., liquidate=True):
+                 annual_borrow_rate=0., liquidate=True, trading_start=None,
+                 rebalance_every=1, min_trade=0., cash_rate=0.):
     """Targets are signed base units; omitted instruments target zero.
 
     Negative currency balances represent borrowing. Costs are assumptions,
     not broker quotes. Strategy receives only completed closes.
     """
     if not all(math.isfinite(v) for v in (capital, spread_bps, commission_bps,
-                                         max_gross, annual_borrow_rate)):
+                                         max_gross, annual_borrow_rate, min_trade, cash_rate)):
         raise ValueError("Nonfinite configuration")
     if capital <= 0 or max_gross <= 0 or not 0 <= spread_bps < 20000 or min(commission_bps, annual_borrow_rate) < 0:
         raise ValueError("Invalid configuration")
@@ -53,6 +54,15 @@ def run_backtest(opens, closes, strategy, capital=100000., account="USD",
     for frame in (opens, closes):
         if not np.isfinite(frame.to_numpy()).all() or (frame <= 0).any().any():
             raise ValueError("Missing or invalid prices")
+    if rebalance_every < 1 or min_trade < 0 or cash_rate < 0:
+        raise ValueError("Invalid execution controls")
+    cutoff = pd.Timestamp(trading_start) if trading_start is not None else opens.index[0]
+    active = opens.index >= cutoff
+    if active.sum() < 2:
+        raise ValueError("Trading period requires two observations")
+    first = int(np.flatnonzero(active)[0])
+    max_conversion_error = 0.
+    cash_benchmark = capital
     positions = dict.fromkeys(opens.columns, 0.)
     cash = {account: capital}
     trades, curve = [], []
@@ -68,6 +78,12 @@ def run_backtest(opens, closes, strategy, capital=100000., account="USD",
         if set(target)-set(positions) or any(not math.isfinite(q) for q in target.values()):
             raise ValueError("Invalid target")
         target = {p: float(target.get(p, 0.)) for p in positions}
+        # Suppress small resizing only; never suppress entry, exit or reversal.
+        if not forced:
+            for p,q in target.items():
+                old = positions[p]
+                if old*q > 0 and abs(q-old)*prices[p]*rates[p[3:]] < min_trade:
+                    target[p] = old
         gross = sum(abs(q)*rates[p[:3]] for p,q in target.items())
         costs = sum(abs(target[p]-positions[p])*prices[p]*rates[p[3:]]*
                     (spread_bps/20000+commission_bps/10000) for p in positions)
@@ -96,11 +112,15 @@ def run_backtest(opens, closes, strategy, capital=100000., account="USD",
         currencies = {account} | {p[j:j+3] for p in positions for j in (0,3)}
         if not currencies <= ro.keys() or not currencies <= rc.keys():
             raise ValueError("Missing account currency conversion")
-        if i:
+        max_conversion_error = max(max_conversion_error, *(
+            abs(prices[p]*rates[p[3:]]/rates[p[:3]]-1)
+            for prices,rates in ((op,ro),(cl,rc)) for p in prices))
+        if i > first:
             days = (t-opens.index[i-1]).total_seconds()/86400
             charge = sum(-q*ro[c] for c,q in cash.items() if q<0)*annual_borrow_rate*days/365
             cash[account] -= charge
             financing += charge
+            cash_benchmark *= (1+cash_rate)**(days/365)
         if pending is not None:
             execute(pending,op,ro,t)
         if i == len(opens)-1 and liquidate:
@@ -118,18 +138,32 @@ def run_backtest(opens, closes, strategy, capital=100000., account="USD",
         nav = equity(rc)
         curve.append(dict(timestamp=t,equity=nav,
                           gross=sum(abs(q)*rc[p[:3]] for p,q in positions.items()),
-                          balances=dict(cash)))
+                          balances=dict(cash), exposure={c:q*rc[c] for c,q in cash.items()},
+                          cash_benchmark=cash_benchmark))
         if nav <= 0:
             raise RuntimeError("Portfolio insolvent")
-        if i < len(opens)-1:
+        pending = None
+        if first <= i < len(opens)-1 and (i-first)%rebalance_every == 0:
             pending = dict(strategy(Context(closes.iloc[:i+1].copy(),dict(positions),nav,dict(rc))))
     frame = pd.DataFrame(curve).set_index("timestamp")
-    values = np.r_[capital,frame.equity.to_numpy()]
+    values = np.r_[capital,frame.equity.iloc[first:].to_numpy()]
     returns = values[1:]/values[:-1]-1
     sd = returns.std(ddof=1)
+    active_frame = frame.iloc[first:]
+    annual = {}
+    prior = capital
+    for year, group in active_frame.groupby(active_frame.index.year):
+        final = float(group.equity.iloc[-1])
+        annual[str(year)] = final/prior-1
+        prior = final
+    years = (active_frame.index[-1]-active_frame.index[0]).total_seconds()/86400/365.25
     return {"equity":frame,"trades":pd.DataFrame(trades),"balances":dict(cash),
             "positions":dict(positions),"metrics":{
-                "initial_capital":capital,"final_equity":float(values[-1]),
+                "initial_capital":capital,"trading_start":str(active_frame.index[0]),
+                "trading_observations":len(active_frame), "annual_returns":annual,
+                "annualized_return":float((values[-1]/capital)**(1/years)-1) if years>0 else None,
+                "cash_benchmark_return":cash_benchmark/capital-1,
+                "max_conversion_discrepancy_bps":max_conversion_error*10000,"final_equity":float(values[-1]),
                 "return":float(values[-1]/capital-1),
                 "max_drawdown":float((1-values/np.maximum.accumulate(values)).max()),
                 "sharpe":float(returns.mean()/sd*np.sqrt(252)) if sd>0 else None,
