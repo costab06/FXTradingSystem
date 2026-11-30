@@ -7,7 +7,10 @@ name = "fx-trading-system"
 version = "0.1.0"
 description = "OAF-orchestrated FX research and trading application"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["openagentfabric @ git+https://github.com/costab06/OpenAgentFabric.git@ec73d1ac72df6d5fe1a844e520fe637dff690753"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.4"]
