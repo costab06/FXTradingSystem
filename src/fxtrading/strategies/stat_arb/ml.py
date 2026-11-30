@@ -16,19 +16,24 @@ def tree_model():
     return DecisionTreeRegressor(min_samples_split=10, ccp_alpha=.001, random_state=42)
 
 
-def datasets(prices, train_end, validation_end, lag=10, window=20):
+def datasets(prices, train_end, validation_end, lag=10, window=20, target="level", allow_no_validation=False):
     """Fit hedge on training prices; split on target date, never feature date."""
     train_end, validation_end = pd.Timestamp(train_end), pd.Timestamp(validation_end)
-    if train_end >= validation_end:
+    if train_end > validation_end or (train_end == validation_end and not allow_no_validation):
         raise ValueError("Training must precede validation")
     hedge = fit_hedge(prices.sort_index().loc[:train_end])
     if hedge.beta <= 0:
         raise ValueError("Positive hedge beta required")
-    f = lagged_features(rolling_z(hedge.spread(prices), window), lag)
+    spread = hedge.spread(prices)
+    f = lagged_features(rolling_z(spread, window), lag)
+    if target == "spread":
+        f["target"] = (spread.shift(-1) - spread).reindex(f.index)
+        f["spread_deviation"] = (spread - spread.rolling(window).mean()).reindex(f.index)
+        f = f.dropna()
     train = f[f.target_time <= train_end]
     val = f[(f.target_time > train_end) & (f.target_time <= validation_end)]
     test = f[f.target_time > validation_end]
-    if any(part.empty for part in (train, val, test)):
+    if train.empty or test.empty or (val.empty and not allow_no_validation):
         raise ValueError("Each chronological partition needs observations")
     return hedge, train, val, test
 
