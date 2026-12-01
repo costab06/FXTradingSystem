@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <exception>
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -24,7 +25,7 @@ HMMParams init_params(const Eigen::MatrixXd& observations,
     const int T = static_cast<int>(observations.rows());
     const int D = static_cast<int>(observations.cols());
 
-    if (T < n_states)
+    if (T < 2 || D < 1 || n_states < 1 || T < n_states || !observations.allFinite())
         throw std::invalid_argument("init_params: fewer observations than states");
 
     std::mt19937 rng(seed);
@@ -121,10 +122,12 @@ TrainingResult baum_welch(const Eigen::MatrixXd& observations,
     const int T = static_cast<int>(observations.rows());
     const int N = n_states;
 
+    if (max_iter < 1 || !std::isfinite(tol) || tol < 0) throw std::invalid_argument("Invalid training controls");
     TrainingResult result;
     result.params = init_params(observations, n_states, seed);
 
-    double prev_ll = NEG_INF;
+    double prev_ll = forward_backward(result.params, observations).log_likelihood;
+    result.log_likelihoods.push_back(prev_ll);
 
     for (int iter = 0; iter < max_iter; ++iter) {
         // ----------------------------------------------------------------
@@ -132,10 +135,10 @@ TrainingResult baum_welch(const Eigen::MatrixXd& observations,
         // ----------------------------------------------------------------
         auto fb = forward_backward(result.params, observations);
         double ll = fb.log_likelihood;
-        result.log_likelihoods.push_back(ll);
+        HMMParams previous = result.params;
 
         Eigen::MatrixXd& log_B = fb.log_B;
-        Eigen::MatrixXd  log_A = result.params.A.array().max(MIN_PROB).log().matrix();
+        Eigen::MatrixXd  log_A = result.params.A.array().log().matrix();
 
         // ----------------------------------------------------------------
         // M-step
@@ -163,8 +166,8 @@ TrainingResult baum_welch(const Eigen::MatrixXd& observations,
         Eigen::VectorXd A_den = fb.gamma.topRows(T-1).colwise().sum().transpose();
 
         for (int i = 0; i < N; ++i) {
-            double denom = std::max(A_den[i], 1e-10);
-            p.A.row(i) = A_num.row(i) / denom;
+            double denom = A_num.row(i).sum();
+            if (denom > 1e-10) p.A.row(i) = A_num.row(i) / denom;
         }
 
         // --- Emission parameters via matrix products ---
@@ -173,10 +176,11 @@ TrainingResult baum_welch(const Eigen::MatrixXd& observations,
         // mu: [N x D] = (gamma^T [N x T]) * observations [T x D]  / gamma_sum
         Eigen::MatrixXd new_mu = fb.gamma.transpose() * observations;  // [N x D]
         for (int k = 0; k < N; ++k)
-            p.mu.row(k) = new_mu.row(k) / std::max(gamma_sum[k], 1e-10);
+            if (gamma_sum[k] > 1e-10) p.mu.row(k) = new_mu.row(k) / gamma_sum[k];
 
         // sigma: weighted variance per state
         for (int k = 0; k < N; ++k) {
+            if (gamma_sum[k] <= 1e-10) continue;
             Eigen::MatrixXd diff  = observations.rowwise() - p.mu.row(k);   // [T x D]
             Eigen::VectorXd wsig  = (diff.array().square().matrix().transpose()
                                     * fb.gamma.col(k))                       // [D x 1]
@@ -189,12 +193,19 @@ TrainingResult baum_welch(const Eigen::MatrixXd& observations,
         // ----------------------------------------------------------------
         // Convergence check
         // ----------------------------------------------------------------
+        double updated_ll = forward_backward(p, observations).log_likelihood;
+        if (updated_ll < prev_ll) {
+            p = previous;
+            result.converged = prev_ll-updated_ll <= tol;
+            break;
+        }
+        result.log_likelihoods.push_back(updated_ll);
         ++result.n_iterations;
-        if (iter > 0 && std::abs(ll - prev_ll) < tol) {
+        if (updated_ll - prev_ll <= tol) {
             result.converged = true;
             break;
         }
-        prev_ll = ll;
+        prev_ll = updated_ll;
     }
 
     // Canonical state ordering: sort by mu[:,0] ascending
@@ -211,13 +222,17 @@ TrainingResult baum_welch_multi_restart(const Eigen::MatrixXd& observations,
                                         int      max_iter,
                                         double   tol,
                                         unsigned base_seed) {
+    if (n_restarts < 1 || max_iter < 1 || !std::isfinite(tol) || tol < 0 || observations.rows()<2 || observations.cols()<1 || n_states<1 || observations.rows()<n_states || !observations.allFinite()) throw std::invalid_argument("Invalid restart inputs");
     std::vector<TrainingResult> results(n_restarts);
+    std::vector<std::exception_ptr> errors(n_restarts);
 
     // Restarts are independent — parallelize
     #pragma omp parallel for schedule(dynamic, 1)
     for (int r = 0; r < n_restarts; ++r)
-        results[r] = baum_welch(observations, n_states, max_iter, tol, base_seed + r);
+        try { results[r] = baum_welch(observations, n_states, max_iter, tol, base_seed + r); }
+        catch (...) { errors[r] = std::current_exception(); }
 
+    for (const auto& error : errors) if (error) std::rethrow_exception(error);
     // Pick the run with the highest final log-likelihood
     int    best_r  = 0;
     double best_ll = NEG_INF;
