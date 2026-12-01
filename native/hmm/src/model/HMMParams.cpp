@@ -25,7 +25,10 @@ bool HMMParams::is_valid() const {
     if (sigma.rows() != n_states)              return false;
     if (sigma.cols() != n_features)            return false;
     if ((sigma.array() <= 0.0).any())          return false;
-    return true;
+    return pi.allFinite() && A.allFinite() && mu.allFinite() && sigma.allFinite()
+        && (pi.array() >= 0).all() && (A.array() >= 0).all()
+        && std::abs(pi.sum()-1.) <= 1e-9
+        && (A.rowwise().sum().array()-1.).abs().maxCoeff() <= 1e-9;
 }
 
 void HMMParams::normalize() {
