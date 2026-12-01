@@ -13,3 +13,6 @@ build/
 # Local research artifacts
 /data/
 /results/
+
+# Locally built Python HMM extension
+/src/fxtrading/regime/_hmm*.so
