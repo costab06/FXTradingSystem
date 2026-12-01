@@ -18,6 +18,8 @@ def main():
     p.add_argument("--pairs", nargs="+", default=MAJORS)
     p.add_argument("--train-years", type=int, default=3)
     p.add_argument("--test-months", type=int, default=3)
+    p.add_argument("--test-start", help="Common timezone-aware availability date")
+    p.add_argument("--stride", type=int, default=1, choices=[1,20], help="Observation stride; 20 removes rolling-window overlap")
     p.add_argument("--states", type=int, default=3)
     p.add_argument("--pca", action="store_true")
     p.add_argument("--cache", default="data/history")
@@ -35,9 +37,9 @@ def main():
                 columns={"close":pair})
             # Conservative historical availability proxy; not verified release timestamps.
             closes.index = closes.index.tz_localize("UTC")+pd.Timedelta(days=2)
-            f = market_features(closes)
+            f = market_features(closes).iloc[::args.stride]
             report[pair] = evaluate(f, args.train_years, args.test_months,
-                                    args.states, args.pca)
+                                    args.states, args.pca, test_start=args.test_start)
             print(pair, report[pair]["mean_log_density"], flush=True)
     (out/"report.json").write_text(json.dumps(dict(config=vars(args), results=report),
                                              indent=2, allow_nan=False))
