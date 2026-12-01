@@ -1,16 +1,19 @@
 #include "model/ForwardBackward.h"
 #include "model/GaussianEmission.h"
 #include "utils.h"
+#include <stdexcept>
 
 namespace regime {
 
 ForwardBackwardResult forward_backward(const HMMParams& hmm,
                                        const Eigen::MatrixXd& observations) {
+    if (!hmm.is_valid() || observations.rows()==0 || observations.cols()!=hmm.n_features || !observations.allFinite())
+        throw std::invalid_argument("Invalid HMM or observations");
     const int T = static_cast<int>(observations.rows());
     const int N = hmm.n_states;
 
-    Eigen::MatrixXd log_A  = hmm.A.array().max(MIN_PROB).log().matrix();
-    Eigen::VectorXd log_pi = hmm.pi.array().max(MIN_PROB).log().matrix();
+    Eigen::MatrixXd log_A  = hmm.A.array().log().matrix();
+    Eigen::VectorXd log_pi = hmm.pi.array().log().matrix();
 
     // Cached emission matrix [T x N]  (shared between fwd/bwd and returned in result)
     Eigen::MatrixXd log_B = log_emission_matrix(hmm, observations);
@@ -29,6 +32,7 @@ ForwardBackwardResult forward_backward(const HMMParams& hmm,
     }
 
     double log_likelihood = log_sum_exp(log_alpha.row(T-1).transpose().eval());
+    if (!std::isfinite(log_likelihood)) throw std::runtime_error("Nonfinite likelihood");
 
     // -----------------------------------------------------------------------
     // Backward pass  (vectorized)
