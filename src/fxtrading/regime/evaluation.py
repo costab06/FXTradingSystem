@@ -63,7 +63,7 @@ def evaluate(features, train_years=3, test_months=3, n_states=3,
                           expected_duration=[float(1/(1-v)) if v<1 else None
                                              for v in np.diag(p.transition)],
                           transition=p.transition.tolist(), converged=result.converged,
-                          mixture_converged=bool(mixture.converged)))
+                          mixture_converged=bool(mixture.converged_)))
     done = [f for f in folds if f["status"]=="completed"]
     n = sum(f["n"] for f in done)
     return dict(folds=folds, n=n, completed=len(done), abstained=len(folds)-len(done),
