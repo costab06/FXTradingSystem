@@ -7,12 +7,12 @@ from datetime import date
 from pathlib import Path
 import tempfile
 
-import httpx
 
 from shared.agent import BaseAgent
 from shared.eventbus.events import EventEnvelope
 
-from fxtrading.data.bulk import reference, fetch
+from fxtrading.data.contracts import HistoricalRequest
+from fxtrading.data.options_adapter import OptionsAdapter
 from fxtrading.data.store import DataStore
 from fxtrading.data.catalog import catalog_lock
 
@@ -29,16 +29,9 @@ def batch_key(symbols, start, end):
 
 
 def batches(store, start, end, underlying=None, batch_size=100):
-    if not 1 <= batch_size <= 100 or not date.fromisoformat(start) <= date.fromisoformat(end) < date.today():
-        raise ValueError("Invalid acquisition range or batch size")
-    ref = reference(store)
-    if underlying:
-        ref = ref[ref.underlying_symbol.isin(underlying)]
-    for expiry, group in ref[ref.expiration_date >= start].groupby("expiration_date"):
-        symbols = sorted(set(group.symbol))
-        for i in range(0, len(symbols), batch_size):
-            yield {"symbols": symbols[i:i+batch_size], "start": start,
-                   "end": min(end, expiry)}
+    for request in OptionsAdapter().plan(store, start=start, end=end,
+                                         underlying=underlying, batch_size=batch_size):
+        yield {"symbols": list(request.symbols), "start": request.start, "end": request.end}
 
 
 class PlannerAgent(BaseAgent):
@@ -101,7 +94,13 @@ def _acquire_batch(root, payload):
     start, end = payload["start"], payload["end"]
     if not 1 <= len(symbols) <= 100 or not date.fromisoformat(start) <= date.fromisoformat(end) < date.today():
         raise ValueError("Invalid batch")
-    key = batch_key(symbols, start, end)
+    request = HistoricalRequest("alpaca", "option_bulk_1Day", tuple(symbols), start, end)
+    return acquire_request(root, request, OptionsAdapter())
+
+
+def acquire_request(root, request, adapter):
+    """Persist a normalized adapter result; caller holds catalog_lock."""
+    key = request.key
     store = DataStore(root)
     # Coverage is data state, not a scheduling queue.
     import duckdb
@@ -112,8 +111,8 @@ def _acquire_batch(root, payload):
         prior = db.execute("SELECT row_count,status FROM acquisition_coverage WHERE batch_id=?", [key]).fetchone()
         if prior is None:
             existing = db.execute("""SELECT row_count,path FROM partitions
-                WHERE provider='alpaca' AND dataset='option_bulk_1Day'
-                AND partition_key=?""", [key]).fetchall()
+                WHERE provider=? AND dataset=?
+                AND partition_key=?""", [request.provider, request.dataset, key]).fetchall()
             if existing:
                 if len(existing) != 1 or not (store.root / existing[0][1]).is_file():
                     raise RuntimeError("Inconsistent existing batch partition")
@@ -121,14 +120,13 @@ def _acquire_batch(root, payload):
                 db.execute("INSERT INTO acquisition_coverage VALUES (?,?,?)", [key, *prior])
     if prior is not None:
         return {"batch_id": key, "rows": prior[0], "status": prior[1]}
-    headers = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"],
-               "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]}
-    with httpx.Client(headers=headers, timeout=90) as client:
-        frame = fetch(client, symbols, start, end)
+    result = adapter.retrieve(request)
+    if result.request != request:
+        raise ValueError("Adapter returned a different request")
+    frame = result.frame
     state = "empty" if frame.empty else "complete"
     if not frame.empty:
-        store.put("alpaca", "option_bulk_1Day", key, frame,
-            {"symbols": symbols, "start": start, "end": end, "schema_version": 1})
+        store.put(request.provider, request.dataset, key, frame, result.metadata)
     with duckdb.connect(catalog) as db:
         db.execute("INSERT INTO acquisition_coverage VALUES (?,?,?) ON CONFLICT DO NOTHING",
                    [key, len(frame), state])
