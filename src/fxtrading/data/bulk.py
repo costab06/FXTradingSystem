@@ -53,6 +53,12 @@ def fetch(client, symbols, start, end, *, equity_feed=None):
                 delay = response.headers.get("Retry-After", "")
                 time.sleep(max(2**attempt, min(300, int(delay))) if delay.isdigit() else 2**attempt)
         if response.status_code != 200:
+            if response.status_code == 400:
+                try:
+                    detail = str(response.json().get("message", ""))[:1000]
+                except (ValueError, AttributeError):
+                    detail = "No structured provider message"
+                raise RuntimeError(f"Alpaca HTTP 400: {detail}; symbols={symbols!r}; interval={start}..{end}")
             raise RuntimeError(f"Alpaca HTTP {response.status_code}")
         payload = response.json()
         if "bars" not in payload:
