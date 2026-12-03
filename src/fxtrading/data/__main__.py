@@ -21,12 +21,37 @@ CREDENTIALS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="data/multiasset")
-    parser.add_argument("command", choices=["status", "credentials"])
+    parser.add_argument("command", choices=["status", "credentials", "acquire"])
+    parser.add_argument("--dataset", choices=["fred", "alfred", "macro"], default="macro")
+    parser.add_argument("--start", default="1990-01-01")
+    parser.add_argument("--end", help="Inclusive historical end date")
+    parser.add_argument("--series", nargs="+", help="Override default series registry")
+    parser.add_argument("--refresh", action="store_true")
     args = parser.parse_args()
     if args.command == "credentials":
         for provider, names in CREDENTIALS.items():
             missing = [n for n in names if not os.environ.get(n, "").strip()]
             print(provider + ": " + ("missing " + ", ".join(missing) if missing else "configured"))
+    elif args.command == "acquire":
+        from .fred import acquire
+        from datetime import date, timedelta
+        if not os.environ.get("FRED_API_KEY", "").strip():
+            parser.error("FRED_API_KEY missing")
+        end = args.end or (date.today() - timedelta(days=1)).isoformat()
+        try:
+            if date.fromisoformat(args.start) > date.fromisoformat(end) or date.fromisoformat(end) >= date.today():
+                raise ValueError
+        except ValueError:
+            parser.error("Require ordered ISO historical dates ending before today")
+        store = DataStore(args.root)
+        failed = []
+        for provider in ("fred", "alfred"):
+            if args.dataset in (provider, "macro"):
+                failed.extend(f"{provider}:{s}" for s in acquire(store, start=args.start,
+                    end=end, vintage=provider == "alfred", series=args.series, refresh=args.refresh))
+        if failed:
+            print("Failed series: " + ", ".join(failed))
+            raise SystemExit(1)
     else:
         print(DataStore(args.root).status().to_string(index=False))
 
