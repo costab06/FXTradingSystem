@@ -52,15 +52,17 @@ def daily(client, symbol, start, end):
     # Preserve missing bars and negative commodity prices; reject malformed complete bars.
     complete = prices.notna().all(axis=1)
     p = prices.loc[complete]
-    if (frame.empty or p.empty or frame.session_date.duplicated().any()
-            or not np.isfinite(p.to_numpy(dtype=float)).all()
-            or (p.high < p[["open", "low", "close"]].max(axis=1)).any()
-            or (p.low > p[["open", "high", "close"]].min(axis=1)).any()):
-        raise ValueError("Invalid daily bars")
+    if frame.empty or p.empty:
+        raise ValueError("No complete daily bars in requested range")
+    finite = pd.Series(np.isfinite(prices.to_numpy(dtype=float)).all(axis=1), index=frame.index)
+    frame["valid_ohlc"] = (complete & finite &
+        (prices.high >= prices[["open", "low", "close"]].max(axis=1)) &
+        (prices.low <= prices[["open", "high", "close"]].min(axis=1)) &
+        ~frame.session_date.duplicated(keep=False))
     metadata = {"symbol": symbol, "start": start, "end": end,
                 "exchange_timezone": tz, "currency": meta.get("currency"),
                 "instrument_type": meta.get("instrumentType"),
-                "availability_precision": "unknown", "schema_version": 1,
+                "availability_precision": "unknown", "schema_version": 2,
                 "price_adjustment": "provider_reported_not_point_in_time"}
     return frame.reset_index(drop=True), metadata
 
@@ -79,9 +81,9 @@ def acquire(store, *, start, end, series=None, refresh=False):
             try:
                 frame, meta = daily(client, symbol, start, end)
                 store.put("yahoo", "daily_bars", partition, frame, meta)
-                print(f"{symbol}: {len(frame)} rows")
+                print(f"{symbol}: {len(frame)} rows, {(~frame.valid_ohlc).sum()} flagged")
             except Exception as exc:
-                print(f"{symbol}: failed ({type(exc).__name__})")
+                print(f"{symbol}: failed ({type(exc).__name__}): {exc}")
                 failed.append(symbol)
             time.sleep(1)
     return failed
