@@ -1,14 +1,15 @@
 """Daily raw equity bars, including inactive reference symbols."""
 import os
 import httpx
-from .bulk import reference, fetch
+import pandas as pd
+from .bulk import reference, fetch, InvalidEquitySymbol
 from .alpaca import windows
 from .contracts import HistoricalRequest, HistoricalResult
 from .options_adapter import OptionsAdapter
 
 
 class EquityAdapter:
-    def plan(self, store, *, start, end, symbols=None, batch_size=100, feed="iex"):
+    def plan(self, store, *, start, end, symbols=None, batch_size=100, feed="sip"):
         if feed not in ("iex", "sip") or not 1 <= batch_size <= 100:
             raise ValueError("Invalid feed or batch size")
         universe = sorted(set(symbols if symbols is not None else reference(store, "equity_reference").symbol))
@@ -25,11 +26,27 @@ class EquityAdapter:
             raise ValueError("Unsupported equity request")
         headers = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"],
                    "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]}
+        remaining = list(request.symbols)
+        rejected = {}
+        frame = pd.DataFrame()
         with httpx.Client(headers=headers, timeout=90) as client:
-            frame = fetch(client, list(request.symbols), request.start, request.end, equity_feed=feed)
+            while remaining:
+                try:
+                    frame = fetch(client, remaining, request.start, request.end, equity_feed=feed)
+                    break
+                except InvalidEquitySymbol as exc:
+                    symbol = str(exc)
+                    remaining.remove(symbol)
+                    rejected[symbol] = "invalid symbol" 
         return HistoricalResult(request, frame, {"symbols":list(request.symbols),
             "start":request.start,"end":request.end,"feed":feed,
-            "adjustment":"raw","asof":"-","schema_version":1})
+            "adjustment":"raw","asof":"-","schema_version":1,
+            "accepted_symbols":remaining,"rejected_symbols":rejected})
 
     def validate(self, result):
-        return OptionsAdapter().validate(result)
+        report = OptionsAdapter().validate(result)
+        rejected = result.metadata.get("rejected_symbols", {})
+        report["rejected_symbols"] = rejected
+        if rejected:
+            report.setdefault("warnings", {})["provider_rejected_symbols"] = len(rejected)
+        return report
