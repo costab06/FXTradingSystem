@@ -22,7 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="data/multiasset")
     parser.add_argument("command", choices=["status", "credentials", "acquire"])
-    parser.add_argument("--dataset", choices=["fred", "alfred", "macro", "cross-asset", "equities", "options"], default="macro")
+    parser.add_argument("--dataset", choices=["fred", "alfred", "macro", "cross-asset", "equities", "options", "equity-reference", "option-reference"], default="macro")
     parser.add_argument("--start", default="1990-01-01")
     parser.add_argument("--end", help="Inclusive historical end date")
     parser.add_argument("--series", nargs="+", help="Override default series registry")
@@ -68,6 +68,15 @@ def main():
             failed.extend(f"alpaca:{s}" for s in acquire_alpaca(store, start=args.start,
                 end=end, series=args.series, options=options, feed=args.feed,
                 timeframe=args.timeframe, refresh=args.refresh))
+        if args.dataset in ("equity-reference", "option-reference"):
+            from .instruments import acquire as discover
+            for name in CREDENTIALS["Alpaca"]:
+                if not os.environ.get(name, "").strip():
+                    parser.error(name + " missing")
+            if args.dataset == "option-reference" and args.start < "2024-02-01":
+                parser.error("Specify an expiration start on or after 2024-02-01")
+            failed.extend(discover(store, options=args.dataset == "option-reference",
+                start=args.start, end=end, series=args.series))
         if failed:
             print("Failed series: " + ", ".join(failed))
             raise SystemExit(1)
