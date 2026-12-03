@@ -9,11 +9,14 @@ import pandas as pd
 
 from .alpaca import EQUITIES, windows
 
-BASE = "https://paper-api.alpaca.markets"
+BASE = "https://api.alpaca.markets"
 
 
 def get_json(client, path, params):
-    response = client.get(BASE + path, params=params)
+    base = os.environ.get("APCA_API_BASE_URL", BASE).rstrip("/")
+    if base not in ("https://api.alpaca.markets", "https://paper-api.alpaca.markets"):
+        raise ValueError("Invalid Alpaca API endpoint")
+    response = client.get(base + path, params=params)
     if response.status_code != 200:
         raise RuntimeError(f"Alpaca reference HTTP {response.status_code}")
     return response.json()
