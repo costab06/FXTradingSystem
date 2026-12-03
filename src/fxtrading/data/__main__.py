@@ -63,8 +63,8 @@ def main():
             options = args.dataset == "options"
             if options and not args.series:
                 parser.error("Options require explicit OCC contract symbols via --series")
-            if args.feed and args.feed not in (("indicative", "opra") if options else ("iex", "sip")):
-                parser.error("Feed incompatible with dataset")
+            if args.feed and (options or args.feed not in ("iex", "sip")):
+                parser.error("Historical option bars do not accept --feed; equities accept iex or sip")
             failed.extend(f"alpaca:{s}" for s in acquire_alpaca(store, start=args.start,
                 end=end, series=args.series, options=options, feed=args.feed,
                 timeframe=args.timeframe, refresh=args.refresh))
