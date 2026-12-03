@@ -5,8 +5,6 @@ import json
 import os
 from datetime import date
 from pathlib import Path
-from contextlib import contextmanager
-import fcntl
 import tempfile
 
 import httpx
@@ -16,6 +14,7 @@ from shared.eventbus.events import EventEnvelope
 
 from fxtrading.data.bulk import reference, fetch
 from fxtrading.data.store import DataStore
+from fxtrading.data.catalog import catalog_lock
 
 STREAM = "fxtrading.acquisition"
 PLAN = "data.options.plan.requested"
@@ -68,14 +67,6 @@ class PlannerAgent(BaseAgent):
                 payload={"batches": len(jobs)}))
         return outputs
 
-
-@contextmanager
-def catalog_lock(root):
-    folder = Path(root)
-    folder.mkdir(parents=True, exist_ok=True)
-    with (folder / ".acquisition.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
 
 
 def load_plan(root, plan_id, payload):
