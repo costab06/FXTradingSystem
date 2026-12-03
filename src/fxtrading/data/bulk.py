@@ -23,7 +23,7 @@ def reference(store, dataset="option_reference"):
 def fetch(client, symbols, start, end, *, equity_feed=None):
     if equity_feed not in (None, "iex", "sip"):
         raise ValueError("Invalid equity feed")
-    pattern = r"[A-Z0-9]{1,6}\d{6}[CP]\d{8}" if equity_feed is None else r"[A-Z0-9.\-]{1,30}"
+    pattern = r"[A-Z0-9]{1,6}\d{6}[CP]\d{8}" if equity_feed is None else r"[A-Za-z0-9._\-]{1,30}"
     if not symbols or any(not re.fullmatch(pattern, s) for s in symbols):
         raise ValueError("Invalid symbols")
     a = pd.Timestamp(start, tz="America/New_York").tz_convert("UTC")
