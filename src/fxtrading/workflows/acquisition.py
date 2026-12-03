@@ -1,0 +1,102 @@
+"""OAF owns dispatch and retries; the data catalog records durable outcomes."""
+import asyncio
+import hashlib
+import json
+import os
+from datetime import date
+
+import httpx
+
+from shared.agent import BaseAgent
+from shared.eventbus.events import EventEnvelope
+
+from fxtrading.data.bulk import reference, fetch
+from fxtrading.data.store import DataStore
+
+STREAM = "fxtrading.acquisition"
+PLAN = "data.options.plan.requested"
+BATCH = "data.options.batch.requested"
+PLANNED = "data.options.plan.completed"
+COMPLETED = "data.options.batch.completed"
+
+
+def batch_key(symbols, start, end):
+    return hashlib.sha256(json.dumps([symbols, start, end],
+        separators=(",", ":")).encode()).hexdigest()
+
+
+def batches(store, start, end, underlying=None, batch_size=100):
+    if not 1 <= batch_size <= 100 or not date.fromisoformat(start) <= date.fromisoformat(end) < date.today():
+        raise ValueError("Invalid acquisition range or batch size")
+    ref = reference(store)
+    if underlying:
+        ref = ref[ref.underlying_symbol.isin(underlying)]
+    for expiry, group in ref[ref.expiration_date >= start].groupby("expiration_date"):
+        symbols = sorted(set(group.symbol))
+        for i in range(0, len(symbols), batch_size):
+            yield {"symbols": symbols[i:i+batch_size], "start": start,
+                   "end": min(end, expiry)}
+
+
+class PlannerAgent(BaseAgent):
+    def __init__(self, event_bus, correlation_registry, root):
+        super().__init__(name="options-planner", event_bus=event_bus,
+            correlation_registry=correlation_registry, subscribed_event_types={PLAN},
+            stream=STREAM, dlq_stream=STREAM+".dlq", completion_event_type=PLANNED)
+        self.root = root
+
+    async def handle_event(self, event):
+        p = event.payload
+        jobs = await asyncio.to_thread(lambda: list(batches(DataStore(self.root),
+            p["start"], p["end"], p.get("underlying"), p.get("batch_size", 100))))
+        outputs = [EventEnvelope(event_type=BATCH, source_agent=self.name,
+            correlation_id=event.correlation_id, causation_id=event.event_id,
+            payload=job) for job in jobs]
+        outputs.append(EventEnvelope(event_type=PLANNED, source_agent=self.name,
+            correlation_id=event.correlation_id, causation_id=event.event_id,
+            payload={"batches": len(jobs)}))
+        return outputs
+
+
+def acquire_batch(root, payload):
+    symbols = sorted(set(payload["symbols"]))
+    start, end = payload["start"], payload["end"]
+    if not 1 <= len(symbols) <= 100 or not date.fromisoformat(start) <= date.fromisoformat(end) < date.today():
+        raise ValueError("Invalid batch")
+    key = batch_key(symbols, start, end)
+    store = DataStore(root)
+    # Coverage is data state, not a scheduling queue.
+    import duckdb
+    catalog = str(store.root / "catalog.duckdb")
+    with duckdb.connect(catalog) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS acquisition_coverage (
+            batch_id VARCHAR PRIMARY KEY, row_count BIGINT, status VARCHAR)""")
+        prior = db.execute("SELECT row_count,status FROM acquisition_coverage WHERE batch_id=?", [key]).fetchone()
+    if prior is not None:
+        return {"batch_id": key, "rows": prior[0], "status": prior[1]}
+    headers = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"],
+               "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]}
+    with httpx.Client(headers=headers, timeout=90) as client:
+        frame = fetch(client, symbols, start, end)
+    state = "empty" if frame.empty else "complete"
+    if not frame.empty:
+        store.put("alpaca", "option_bulk_1Day", key, frame,
+            {"symbols": symbols, "start": start, "end": end, "schema_version": 1})
+    with duckdb.connect(catalog) as db:
+        db.execute("INSERT INTO acquisition_coverage VALUES (?,?,?) ON CONFLICT DO NOTHING",
+                   [key, len(frame), state])
+    return {"batch_id": key, "rows": len(frame), "status": state}
+
+
+class OptionsAcquisitionAgent(BaseAgent):
+    def __init__(self, event_bus, correlation_registry, root):
+        super().__init__(name="options-acquisition", event_bus=event_bus,
+            correlation_registry=correlation_registry, subscribed_event_types={BATCH},
+            stream=STREAM, dlq_stream=STREAM+".dlq", completion_event_type=COMPLETED)
+        self.root = root
+
+    async def handle_event(self, event):
+        result = await asyncio.to_thread(acquire_batch, self.root, event.payload)
+        return [EventEnvelope(event_type=COMPLETED, source_agent=self.name,
+            correlation_id=event.correlation_id, causation_id=event.event_id,
+            payload=result)]
