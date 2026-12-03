@@ -7,19 +7,26 @@ from pathlib import Path
 import duckdb
 
 from .acquisition import batch_key
+from fxtrading.data.catalog import locked_catalog
 
 
 def snapshot(root):
     root = Path(root)
-    with duckdb.connect(str(root / "catalog.duckdb"), read_only=True) as db:
+    with locked_catalog(root) as db:
         coverage = dict((key, (rows, status)) for key, rows, status in
             db.execute("SELECT batch_id,row_count,status FROM acquisition_coverage").fetchall())
+        validation = {}
+        if db.execute("SELECT count(*) FROM information_schema.tables WHERE table_name='option_validation'").fetchone()[0]:
+            validation = dict(db.execute("SELECT batch_id,valid FROM option_validation WHERE version=1").fetchall())
     result = []
     for path in sorted((root / "plans").glob("*.json")):
         jobs = json.loads(path.read_text())
         keys = {batch_key(sorted(set(j["symbols"])), j["start"], j["end"]) for j in jobs}
         done = [coverage[k] for k in keys if k in coverage and coverage[k][1] in ("complete", "empty")]
-        result.append({"plan": path.stem, "total": len(keys), "done": len(done),
+        completed_keys = {k for k in keys if k in coverage and coverage[k][1] in ("complete", "empty")}
+        passed = sum(validation.get(k) is True for k in completed_keys)
+        failed = sum(validation.get(k) is False for k in completed_keys)
+        result.append({"passed": passed, "failed": failed, "plan": path.stem, "total": len(keys), "done": len(done),
             "empty": sum(status == "empty" for _, status in done),
             "rows": sum(rows for rows, _ in done)})
     return result
@@ -49,7 +56,10 @@ def main():
             eta = f"{(total-done)/rate/60:.1f} min" if rate > 0 else "unknown"
             print(f'{p["plan"]}: {done}/{total} ({100*done/max(total,1):.1f}%) '
                   f'rows={p["rows"]:,} empty={p["empty"]} '
-                  f'rate={rate*60:.1f} batches/min ETA={eta}', flush=True)
+                  f'rate={rate*60:.1f} batches/min ETA={eta} '
+                  f'validated={p["passed"]+p["failed"]}/{total} '
+                  f'passed={p["passed"]} failed={p["failed"]} '
+                  f'awaiting_validation={done-p["passed"]-p["failed"]}', flush=True)
             previous[p["plan"]] = (now, done)
         if not args.watch:
             break
