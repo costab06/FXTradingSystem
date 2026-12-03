@@ -20,6 +20,10 @@ def reference(store, dataset="option_reference"):
     return pd.concat(frames, ignore_index=True).drop_duplicates("id", keep="last")
 
 
+class InvalidEquitySymbol(RuntimeError):
+    pass
+
+
 def fetch(client, symbols, start, end, *, equity_feed=None):
     if equity_feed not in (None, "iex", "sip"):
         raise ValueError("Invalid equity feed")
@@ -58,6 +62,9 @@ def fetch(client, symbols, start, end, *, equity_feed=None):
                     detail = str(response.json().get("message", ""))[:1000]
                 except (ValueError, AttributeError):
                     detail = "No structured provider message"
+                match = re.fullmatch(r"invalid symbol: (.+)", detail)
+                if equity_feed is not None and match and match[1] in allowed:
+                    raise InvalidEquitySymbol(match[1])
                 raise RuntimeError(f"Alpaca HTTP 400: {detail}; symbols={symbols!r}; interval={start}..{end}")
             raise RuntimeError(f"Alpaca HTTP {response.status_code}")
         payload = response.json()
