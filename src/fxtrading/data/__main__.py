@@ -22,7 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="data/multiasset")
     parser.add_argument("command", choices=["status", "credentials", "acquire"])
-    parser.add_argument("--dataset", choices=["fred", "alfred", "macro"], default="macro")
+    parser.add_argument("--dataset", choices=["fred", "alfred", "macro", "cross-asset"], default="macro")
     parser.add_argument("--start", default="1990-01-01")
     parser.add_argument("--end", help="Inclusive historical end date")
     parser.add_argument("--series", nargs="+", help="Override default series registry")
@@ -35,7 +35,7 @@ def main():
     elif args.command == "acquire":
         from .fred import acquire
         from datetime import date, timedelta
-        if not os.environ.get("FRED_API_KEY", "").strip():
+        if args.dataset != "cross-asset" and not os.environ.get("FRED_API_KEY", "").strip():
             parser.error("FRED_API_KEY missing")
         end = args.end or (date.today() - timedelta(days=1)).isoformat()
         try:
@@ -49,6 +49,10 @@ def main():
             if args.dataset in (provider, "macro"):
                 failed.extend(f"{provider}:{s}" for s in acquire(store, start=args.start,
                     end=end, vintage=provider == "alfred", series=args.series, refresh=args.refresh))
+        if args.dataset == "cross-asset":
+            from .cross_asset import acquire as acquire_market
+            failed.extend(f"yahoo:{s}" for s in acquire_market(store, start=args.start,
+                end=end, series=args.series, refresh=args.refresh))
         if failed:
             print("Failed series: " + ", ".join(failed))
             raise SystemExit(1)
