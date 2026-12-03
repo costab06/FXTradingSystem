@@ -27,8 +27,8 @@ def bars(client, symbol, start, end, *, options=False, feed=None, timeframe="1Da
         raise ValueError("Invalid symbol")
     if options and not re.fullmatch(r"[A-Z0-9]{1,6}\d{6}[CP]\d{8}", symbol):
         raise ValueError("Explicit OCC option contract required")
-    feed = feed or ("indicative" if options else "iex")
-    if feed not in (("indicative", "opra") if options else ("iex", "sip")):
+    feed = feed or ("provider_default" if options else "iex")
+    if feed not in (("provider_default",) if options else ("iex", "sip")):
         raise ValueError("Invalid feed")
     if timeframe not in ("1Day", "1Min"):
         raise ValueError("Invalid timeframe")
@@ -37,9 +37,10 @@ def bars(client, symbol, start, end, *, options=False, feed=None, timeframe="1Da
                      tz="America/New_York").tz_convert("UTC")
     params = {"symbols": symbol, "start": a.isoformat(),
               "end": (b - pd.Timedelta(seconds=1)).isoformat(),
-              "timeframe": timeframe, "limit": 10000, "feed": feed}
+              "timeframe": timeframe, "limit": 10000}
     if not options:
         params["adjustment"] = "raw"
+        params["feed"] = feed
     url = "https://data.alpaca.markets/" + ("v1beta1/options/bars" if options else "v2/stocks/bars")
     rows, seen = [], set()
     while True:
@@ -69,7 +70,7 @@ def bars(client, symbol, start, end, *, options=False, feed=None, timeframe="1Da
 
 def acquire(store, *, start, end, series=None, options=False, feed=None,
             timeframe="1Day", refresh=False):
-    feed = feed or ("indicative" if options else "iex")
+    feed = feed or ("provider_default" if options else "iex")
     if options and not series:
         raise ValueError("Specify OCC option contracts with --series")
     headers = {"APCA-API-KEY-ID": os.environ["APCA_API_KEY_ID"],
@@ -94,6 +95,9 @@ def acquire(store, *, start, end, series=None, options=False, feed=None,
                              "timeframe": timeframe, "adjustment": "raw" if not options else "not_applicable",
                              "schema_version": 1})
                         print(f"{symbol} {a}: {len(frame)} rows")
+                except RuntimeError as exc:
+                    print(f"{symbol} {a}: {exc}")
+                    failed.append(f"{symbol}:{a}")
                 except Exception as exc:
                     print(f"{symbol} {a}: failed ({type(exc).__name__})")
                     failed.append(f"{symbol}:{a}")
