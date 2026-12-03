@@ -20,21 +20,28 @@ def reference(store, dataset="option_reference"):
     return pd.concat(frames, ignore_index=True).drop_duplicates("id", keep="last")
 
 
-def fetch(client, symbols, start, end):
-    if not symbols or any(not re.fullmatch(r"[A-Z0-9]{1,6}\d{6}[CP]\d{8}", s) for s in symbols):
-        raise ValueError("Invalid option symbols")
+def fetch(client, symbols, start, end, *, equity_feed=None):
+    if equity_feed not in (None, "iex", "sip"):
+        raise ValueError("Invalid equity feed")
+    pattern = r"[A-Z0-9]{1,6}\d{6}[CP]\d{8}" if equity_feed is None else r"[A-Z0-9.\-]{1,30}"
+    if not symbols or any(not re.fullmatch(pattern, s) for s in symbols):
+        raise ValueError("Invalid symbols")
     a = pd.Timestamp(start, tz="America/New_York").tz_convert("UTC")
     b = pd.Timestamp(date.fromisoformat(end) + timedelta(days=1),
                      tz="America/New_York").tz_convert("UTC")
     params = {"symbols": ",".join(symbols), "start": a.isoformat(),
               "end": (b-pd.Timedelta(seconds=1)).isoformat(),
               "timeframe": "1Day", "limit": 10000}
+    url = "https://data.alpaca.markets/v1beta1/options/bars"
+    if equity_feed is not None:
+        url = "https://data.alpaca.markets/v2/stocks/bars"
+        params.update(feed=equity_feed, adjustment="raw", asof="-")
     rows, seen = [], set()
     allowed = set(symbols)
     while True:
         for attempt in range(5):
             try:
-                response = client.get("https://data.alpaca.markets/v1beta1/options/bars", params=params)
+                response = client.get(url, params=params)
             except httpx.TransportError:
                 if attempt == 4:
                     raise RuntimeError("Alpaca transport failure") from None
