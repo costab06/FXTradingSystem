@@ -152,7 +152,7 @@ def main():
     g=p.add_mutually_exclusive_group()
     g.add_argument("--symbols",nargs="+")
     g.add_argument("--all-symbols",action="store_true")
-    p.add_argument("--feed",choices=["iex","sip"],default="iex")
+    p.add_argument("--feed",choices=["iex","sip"],default="sip")
     p.add_argument("--batch-size",type=int,default=100)
     asyncio.run(run(p.parse_args()))
 
