@@ -13,7 +13,8 @@ dependencies = ["numpy>=1.26", "scipy>=1.11", "scikit-learn>=1.4", "statsmodels>
 allow-direct-references = true
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "ruff>=0.4"]
+dev = ["pytest>=8.0", "ruff>=0.4", "duckdb>=1.1", "pyarrow>=16"]
+data = ["duckdb>=1.1", "pyarrow>=16"]
 native = ["pybind11>=2.13,<4"]
 
 [project.scripts]
