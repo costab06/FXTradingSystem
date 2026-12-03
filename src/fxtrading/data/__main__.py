@@ -22,11 +22,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="data/multiasset")
     parser.add_argument("command", choices=["status", "credentials", "acquire"])
-    parser.add_argument("--dataset", choices=["fred", "alfred", "macro", "cross-asset"], default="macro")
+    parser.add_argument("--dataset", choices=["fred", "alfred", "macro", "cross-asset", "equities", "options"], default="macro")
     parser.add_argument("--start", default="1990-01-01")
     parser.add_argument("--end", help="Inclusive historical end date")
     parser.add_argument("--series", nargs="+", help="Override default series registry")
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--feed", choices=["iex", "sip", "indicative", "opra"])
+    parser.add_argument("--timeframe", choices=["1Day", "1Min"], default="1Day")
     args = parser.parse_args()
     if args.command == "credentials":
         for provider, names in CREDENTIALS.items():
@@ -35,7 +37,7 @@ def main():
     elif args.command == "acquire":
         from .fred import acquire
         from datetime import date, timedelta
-        if args.dataset != "cross-asset" and not os.environ.get("FRED_API_KEY", "").strip():
+        if args.dataset in ("fred", "alfred", "macro") and not os.environ.get("FRED_API_KEY", "").strip():
             parser.error("FRED_API_KEY missing")
         end = args.end or (date.today() - timedelta(days=1)).isoformat()
         try:
@@ -53,6 +55,19 @@ def main():
             from .cross_asset import acquire as acquire_market
             failed.extend(f"yahoo:{s}" for s in acquire_market(store, start=args.start,
                 end=end, series=args.series, refresh=args.refresh))
+        if args.dataset in ("equities", "options"):
+            from .alpaca import acquire as acquire_alpaca
+            for name in CREDENTIALS["Alpaca"]:
+                if not os.environ.get(name, "").strip():
+                    parser.error(name + " missing")
+            options = args.dataset == "options"
+            if options and not args.series:
+                parser.error("Options require explicit OCC contract symbols via --series")
+            if args.feed and args.feed not in (("indicative", "opra") if options else ("iex", "sip")):
+                parser.error("Feed incompatible with dataset")
+            failed.extend(f"alpaca:{s}" for s in acquire_alpaca(store, start=args.start,
+                end=end, series=args.series, options=options, feed=args.feed,
+                timeframe=args.timeframe, refresh=args.refresh))
         if failed:
             print("Failed series: " + ", ".join(failed))
             raise SystemExit(1)
