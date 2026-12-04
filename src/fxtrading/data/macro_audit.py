@@ -13,7 +13,7 @@ def audit(root, provider, start="1990-01-01", end="2027-01-01"):
     if provider not in ("fred", "alfred"):
         raise ValueError("Unknown macro provider")
     frame = HistoricalReader(root).read(provider, "observations", keys=KEYS,
-        time_column="observation_date", symbol_column="series_id", start=start, end=end)
+        time_column="observation_date", symbol_column="series_id", start=start, end=end, date_only=True)
     reports = []
     for series, rows in frame.groupby("series_id", sort=True):
         rows = rows.sort_values(list(KEYS))
