@@ -24,7 +24,7 @@ class InvalidEquitySymbol(RuntimeError):
     pass
 
 
-def fetch(client, symbols, start, end, *, equity_feed=None):
+def fetch(client, symbols, start, end, *, equity_feed=None, symbol_aliases=None):
     if equity_feed not in (None, "iex", "sip"):
         raise ValueError("Invalid equity feed")
     pattern = r"[A-Z0-9]{1,6}\d{6}[CP]\d{8}" if equity_feed is None else r"[A-Za-z0-9._\-]{1,30}"
@@ -71,9 +71,15 @@ def fetch(client, symbols, start, end, *, equity_feed=None):
         if "bars" not in payload:
             raise ValueError("Missing bars response")
         for symbol, bars in (payload["bars"] or {}).items():
+            requested = symbol
             if symbol not in allowed:
-                raise ValueError("Unexpected symbol")
-            rows.extend(dict(bar, symbol=symbol) for bar in bars)
+                matches = [s for s in symbols if s.upper() == symbol.upper()] if equity_feed is not None else []
+                if len(matches) != 1:
+                    raise ValueError(f"Unexpected or ambiguous symbol: {symbol}")
+                requested = matches[0]
+                if symbol_aliases is not None:
+                    symbol_aliases[symbol] = requested
+            rows.extend(dict(bar, symbol=requested) for bar in bars)
         token = payload.get("next_page_token")
         if not token:
             break
