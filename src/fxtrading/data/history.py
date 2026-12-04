@@ -110,3 +110,28 @@ class HistoricalReader:
                          keys=("symbol", "timestamp"), time_column="timestamp",
                          start=a, end=b, symbols=symbols,
                          retrieved_as_of=retrieved_as_of, validated_only=validated_only)
+
+    def fx_daily(self, start, end, symbols=None, retrieved_as_of=None, *,
+                 sessions="regular", information_as_of=None, validated_only=True):
+        """Read UTC opening timestamps; availability is a session-end proxy."""
+        a, b = pd.Timestamp(start), pd.Timestamp(end)
+        if a.tzinfo is None or b.tzinfo is None:
+            raise ValueError("FX interval must be timezone aware")
+        if sessions not in ("regular", "all", "weekend"):
+            raise ValueError("Unknown FX session selection")
+        cutoff = None
+        if information_as_of is not None:
+            cutoff = pd.Timestamp(information_as_of)
+            if pd.isna(cutoff) or cutoff.tzinfo is None:
+                raise ValueError("Information cutoff must be timezone aware")
+        if isinstance(symbols, str):
+            symbols = [symbols]
+        frame = self.read("oanda", "fx_daily", keys=("symbol", "timestamp"),
+                          time_column="timestamp", start=a, end=b, symbols=symbols,
+                          retrieved_as_of=retrieved_as_of, validated_only=validated_only)
+        regular = pd.to_datetime(frame.session_date).dt.dayofweek.isin([6,0,1,2,3])
+        if sessions != "all":
+            frame = frame.loc[regular if sessions == "regular" else ~regular]
+        if cutoff is not None:
+            frame = frame.loc[frame.available_at <= cutoff]
+        return frame.reset_index(drop=True)
