@@ -108,16 +108,20 @@ def acquire_request(root, request, adapter):
     with duckdb.connect(catalog) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS acquisition_coverage (
             batch_id VARCHAR PRIMARY KEY, row_count BIGINT, status VARCHAR)""")
+        db.execute("CREATE TABLE IF NOT EXISTS acquisition_metadata (batch_id VARCHAR PRIMARY KEY, metadata JSON NOT NULL)")
         prior = db.execute("SELECT row_count,status FROM acquisition_coverage WHERE batch_id=?", [key]).fetchone()
         if prior is None:
-            existing = db.execute("""SELECT row_count,path FROM partitions
+            existing = db.execute("""SELECT row_count,path,metadata FROM partitions
                 WHERE provider=? AND dataset=?
                 AND partition_key=?""", [request.provider, request.dataset, key]).fetchall()
             if existing:
                 if len(existing) != 1 or not (store.root / existing[0][1]).is_file():
                     raise RuntimeError("Inconsistent existing batch partition")
                 prior = (existing[0][0], "complete")
+                db.execute("BEGIN TRANSACTION")
                 db.execute("INSERT INTO acquisition_coverage VALUES (?,?,?)", [key, *prior])
+                db.execute("INSERT INTO acquisition_metadata VALUES (?,?) ON CONFLICT DO NOTHING", [key, existing[0][2]])
+                db.execute("COMMIT")
     if prior is not None:
         return {"batch_id": key, "rows": prior[0], "status": prior[1]}
     result = adapter.retrieve(request)
@@ -125,11 +129,14 @@ def acquire_request(root, request, adapter):
         raise ValueError("Adapter returned a different request")
     frame = result.frame
     state = "empty" if frame.empty else "complete"
+    metadata = json.dumps(result.metadata, sort_keys=True, allow_nan=False)
     if not frame.empty:
         store.put(request.provider, request.dataset, key, frame, result.metadata)
     with duckdb.connect(catalog) as db:
-        db.execute("INSERT INTO acquisition_coverage VALUES (?,?,?) ON CONFLICT DO NOTHING",
-                   [key, len(frame), state])
+        db.execute("BEGIN TRANSACTION")
+        db.execute("INSERT INTO acquisition_coverage VALUES (?,?,?)", [key, len(frame), state])
+        db.execute("INSERT INTO acquisition_metadata VALUES (?,?)", [key, metadata])
+        db.execute("COMMIT")
     return {"batch_id": key, "rows": len(frame), "status": state}
 
 
