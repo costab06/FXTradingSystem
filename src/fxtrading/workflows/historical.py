@@ -72,10 +72,11 @@ def validate(root,payload):
         state = db.execute("SELECT row_count,status FROM acquisition_coverage WHERE batch_id=?",[req.key]).fetchone()
         parts = db.execute("SELECT path,metadata,digest FROM partitions WHERE provider=? AND dataset=? AND partition_key=?",
                            [req.provider,req.dataset,req.key]).fetchall()
+        stored = db.execute("SELECT metadata FROM acquisition_metadata WHERE batch_id=?", [req.key]).fetchone() if "acquisition_metadata" in {x[0] for x in db.execute("SHOW TABLES").fetchall()} else None
     if state != (payload["rows"],payload["status"]):
         raise RuntimeError("Completion disagrees with catalog")
     if state == (0,"empty") and not parts:
-        frame,meta,digest = pd.DataFrame(),{},None
+        frame,meta,digest = pd.DataFrame(),json.loads(stored[0]) if stored else {},None
     elif state[1]=="complete" and len(parts)==1:
         path,meta,digest = parts[0]
         frame,meta = pd.read_parquet(Path(root)/path),json.loads(meta)
