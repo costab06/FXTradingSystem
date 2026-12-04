@@ -24,6 +24,7 @@ STREAM = "fxtrading.historical"
 PLAN, BATCH, PLANNED, COMPLETED, VALIDATED, FAILED = (
     "data.history."+s for s in ("plan.requested","batch.requested","plan.dispatched",
                                 "batch.completed","batch.validated","batch.validation_failed"))
+PLAN_COMPLETE = "data.history.plan.validated"
 ADAPTERS = {("alpaca","option_bulk_1Day"): OptionsAdapter(),
             ("alpaca","equity_bulk_1Day_iex"): EquityAdapter(),
             ("alpaca","equity_bulk_1Day_sip"): EquityAdapter()}
@@ -98,8 +99,10 @@ def validate(root,payload):
 class HistoricalAgent(BaseAgent):
     def __init__(self,bus,registry,root,role):
         super().__init__(name="historical-"+role,event_bus=bus,correlation_registry=registry,
-            subscribed_event_types={{"planner":PLAN,"worker":BATCH,"validator":COMPLETED}[role]},
-            stream=STREAM,dlq_stream=STREAM+".dlq",completion_event_type=None)
+            subscribed_event_types=({"planner":{PLAN},"worker":{BATCH},"validator":{COMPLETED},
+                                     "completion":{PLANNED,VALIDATED,FAILED}}[role]),
+            stream=STREAM,dlq_stream=STREAM+".dlq",
+            completion_event_type=PLAN_COMPLETE if role=="completion" else None)
         self.root,self.role=root,role
 
     async def handle_event(self,event):
@@ -117,6 +120,17 @@ class HistoricalAgent(BaseAgent):
             return out
         if self.role=="worker":
             return [emit(COMPLETED,await asyncio.to_thread(acquire,self.root,p))]
+        if self.role=="completion":
+            from .historical_status import snapshot
+            plan = str(event.correlation_id)
+            # OAF atomically indexes the completion event with its source commit.
+            key = f"oaf:workflow:completion:{plan}:{PLAN_COMPLETE}"
+            if await self.event_bus.redis.get(key):
+                return []
+            report = (await asyncio.to_thread(snapshot,self.root)).get(plan)
+            if report and report["complete"] and report["valid"]:
+                return [emit(PLAN_COMPLETE,report)]
+            return []
         report=await asyncio.to_thread(validate,self.root,p)
         return [emit(VALIDATED if report["valid"] else FAILED,report)]
 
@@ -145,7 +159,7 @@ async def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command",choices=["planner","worker","validator","plan"])
+    p.add_argument("command",choices=["planner","worker","validator","completion","plan"])
     p.add_argument("--root",default="data/multiasset")
     p.add_argument("--redis-url",default=os.environ.get("OAF_REDIS_URL","redis://127.0.0.1:6379/0"))
     p.add_argument("--start")
