@@ -23,12 +23,26 @@ def oanda(pair, start, end):
         lo = start
         while lo < end:
             hi = min(end,lo+pd.Timedelta(days=3))
-            response = client.get(base+"/v3/instruments/"+instrument+"/candles",params={
-                "price":"MBA","granularity":"M1","from":lo.isoformat(),"to":hi.isoformat(),
-                "smooth":"false","includeFirst":"true"})
+            params = {"price":"MBA","granularity":"M1","from":lo.isoformat(),"to":hi.isoformat(),
+                      "smooth":"false","includeFirst":"true"}
             calls += 1
-            if response.status_code != 200:
-                raise RuntimeError(f"OANDA HTTP {response.status_code} at {lo}")
+            for attempt in range(5):
+                try:
+                    response = client.get(base+"/v3/instruments/"+instrument+"/candles",params=params)
+                except httpx.TransportError:
+                    if attempt == 4:
+                        raise RuntimeError(f"OANDA transport failure at {lo}") from None
+                    time.sleep(2**attempt)
+                    continue
+                if response.status_code == 200:
+                    break
+                if response.status_code not in (408,429,500,502,503,504) or attempt == 4:
+                    raise RuntimeError(f"OANDA HTTP {response.status_code} at {lo}")
+                try:
+                    delay = float(response.headers.get("Retry-After",0))
+                except ValueError:
+                    delay = 0
+                time.sleep(min(300,max(2**attempt,delay)))
             data = response.json()
             if data["instrument"] != instrument or data["granularity"] != "M1":
                 raise ValueError("Unexpected response")
