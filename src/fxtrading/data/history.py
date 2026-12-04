@@ -129,7 +129,7 @@ class HistoricalReader:
         frame = self.read("oanda", "fx_daily", keys=("symbol", "timestamp"),
                           time_column="timestamp", start=a, end=b, symbols=symbols,
                           retrieved_as_of=retrieved_as_of, validated_only=validated_only)
-        regular = pd.to_datetime(frame.session_date).dt.dayofweek.isin([6,0,1,2,3])
+        regular = pd.to_datetime(frame.session_date).dt.day_of_week.isin([6,0,1,2,3])
         if sessions != "all":
             frame = frame.loc[regular if sessions == "regular" else ~regular]
         if cutoff is not None:
