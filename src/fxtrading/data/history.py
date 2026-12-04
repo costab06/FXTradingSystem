@@ -8,6 +8,7 @@ import re
 
 import duckdb
 import pandas as pd
+from fxtrading.data.catalog import locked_catalog
 
 
 class HistoricalConflict(ValueError):
@@ -19,7 +20,7 @@ class HistoricalReader:
         self.root = Path(root).resolve()
 
     def read(self, provider, dataset, *, keys, time_column, start, end,
-             symbols=None, symbol_column="symbol", retrieved_as_of=None):
+             symbols=None, symbol_column="symbol", retrieved_as_of=None, validated_only=True):
         """Read a half-open interval [start,end), collapsing identical rows.
 
         Keys must include the observation time and all instrument identifiers.
@@ -40,7 +41,7 @@ class HistoricalReader:
         a, b = pd.Timestamp(start), pd.Timestamp(end)
         if pd.isna(a) or pd.isna(b) or a >= b:
             raise ValueError("Invalid observation interval")
-        sql = "SELECT path FROM partitions WHERE provider=? AND dataset=?"
+        sql = "SELECT p.path FROM partitions p WHERE p.provider=? AND p.dataset=?"
         params = [provider, dataset]
         if retrieved_as_of is not None:
             cutoff = pd.Timestamp(retrieved_as_of)
@@ -48,10 +49,24 @@ class HistoricalReader:
                 raise ValueError("Retrieval cutoff must be timezone aware")
             sql += " AND retrieved_at<=?"
             params.append(cutoff.to_pydatetime())
-        with duckdb.connect(str(self.root / "catalog.duckdb"), read_only=True) as db:
+        with locked_catalog(self.root) as db:
+            if validated_only:
+                tables = {row[0] for row in db.execute("SHOW TABLES").fetchall()}
+                checks = []
+                if "historical_validation" in tables:
+                    checks.append("""EXISTS (SELECT 1 FROM historical_validation v
+                        WHERE v.batch_id=p.partition_key AND v.version=1 AND v.valid
+                        AND json_extract_string(v.report, '$.digest')=p.digest
+                        AND json_extract_string(v.report, '$.provider')=p.provider
+                        AND json_extract_string(v.report, '$.dataset')=p.dataset)""")
+                if "option_validation" in tables and (provider,dataset)==("alpaca","option_bulk_1Day"):
+                    checks.append("""EXISTS (SELECT 1 FROM option_validation v
+                        WHERE v.batch_id=p.partition_key AND v.version=1 AND v.valid
+                        AND json_extract_string(v.report, '$.digest')=p.digest)""")
+                sql += " AND (" + (" OR ".join(checks) if checks else "FALSE") + ")"
             paths = [str(self.root / row[0]) for row in db.execute(sql, params).fetchall()]
         if not paths:
-            raise ValueError("No matching catalog partitions")
+            raise ValueError("No matching validated catalog partitions" if validated_only else "No matching catalog partitions")
         # Release catalog connection before scanning immutable data.
         sql = f"SELECT DISTINCT * FROM read_parquet(?, union_by_name=true) WHERE {t}>=? AND {t}<?"
         params = [paths, a.to_pydatetime(), b.to_pydatetime()]
@@ -68,7 +83,7 @@ class HistoricalReader:
             raise HistoricalConflict("Conflicting observations for canonical key")
         return frame.sort_values(list(keys)).reset_index(drop=True)
 
-    def option_daily(self, start, end, symbols=None, retrieved_as_of=None):
+    def option_daily(self, start, end, symbols=None, retrieved_as_of=None, *, validated_only=True):
         """Read bulk option bars using explicit UTC interval boundaries."""
         a, b = pd.Timestamp(start), pd.Timestamp(end)
         if a.tzinfo is None or b.tzinfo is None:
@@ -76,4 +91,16 @@ class HistoricalReader:
         return self.read("alpaca", "option_bulk_1Day",
                          keys=("symbol", "timestamp"), time_column="timestamp",
                          start=a, end=b, symbols=symbols,
-                         retrieved_as_of=retrieved_as_of)
+                         retrieved_as_of=retrieved_as_of, validated_only=validated_only)
+
+    def equity_daily(self, start, end, symbols=None, retrieved_as_of=None, *, feed="sip", validated_only=True):
+        """Read daily equity bars from a single explicitly selected feed."""
+        if feed not in ("sip", "iex"):
+            raise ValueError("Unknown equity feed")
+        a, b = pd.Timestamp(start), pd.Timestamp(end)
+        if a.tzinfo is None or b.tzinfo is None:
+            raise ValueError("Equity interval must be timezone aware")
+        return self.read("alpaca", "equity_bulk_1Day_"+feed,
+                         keys=("symbol", "timestamp"), time_column="timestamp",
+                         start=a, end=b, symbols=symbols,
+                         retrieved_as_of=retrieved_as_of, validated_only=validated_only)
