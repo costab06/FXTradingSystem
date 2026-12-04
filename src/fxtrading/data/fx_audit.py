@@ -18,7 +18,7 @@ def audit(root):
         raw = db.execute("SELECT count(*) FROM read_parquet(?)",[paths]).fetchone()[0]
     f = reader.fx_daily("1900-01-01T00:00:00Z","2200-01-01T00:00:00Z",sessions="all")
     f["year"] = f.session_date.str[:4].astype(int)
-    f["weekday"] = pd.to_datetime(f.session_date).dt.dayofweek
+    f["weekday"] = pd.to_datetime(f.session_date).dt.day_of_week
     f["spread_pips"] = (f.ask_close-f.bid_close)*f.symbol.map(lambda s:100 if s.endswith("JPY") else 10000)
     reports = []
     adapter = FXAdapter()
@@ -40,7 +40,7 @@ def audit(root):
         errors += sum(report["errors"].values())
         regular = g[g.weekday.isin([6,0,1,2,3])]
         expected = pd.date_range(g.session_date.min(),g.session_date.max())
-        expected = expected[expected.dayofweek.isin([6,0,1,2,3])]
+        expected = expected[expected.day_of_week.isin([6,0,1,2,3])]
         absent = sorted(set(expected.strftime("%Y-%m-%d"))-set(regular.session_date))
         reports.append({"symbol":symbol,"year":int(year),"rows":len(g),
             "first":g.session_date.min(),"last":g.session_date.max(),
