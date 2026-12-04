@@ -33,7 +33,7 @@ class DataStore:
         fd, tmp = tempfile.mkstemp(dir=folder, suffix=".parquet")
         os.close(fd)
         try:
-            frame.to_parquet(tmp, index=False)
+            frame.to_parquet(tmp, index=False, compression="zstd" if dataset=="fx_minute" else "snappy")
             digest = hashlib.sha256(Path(tmp).read_bytes() + meta.encode()).hexdigest()
             target = folder / (digest + ".parquet")
             os.replace(tmp, target)
