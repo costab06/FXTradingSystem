@@ -18,8 +18,10 @@ def coverage(root, plan_id):
     with locked_catalog(root) as db:
         states = {k:(n,s) for k,n,s in db.execute(
             "SELECT batch_id,row_count,status FROM acquisition_coverage").fetchall()}
-        parts = {(p,d,k):(path,json.loads(meta)) for p,d,k,path,meta in db.execute(
-            "SELECT provider,dataset,partition_key,path,metadata FROM partitions").fetchall()}
+        metadata = {k:json.loads(m) for k,m in db.execute("SELECT batch_id,metadata FROM acquisition_metadata").fetchall()} if "acquisition_metadata" in {x[0] for x in db.execute("SHOW TABLES").fetchall()} else {}
+        parts = {}
+        for p,d,k,path,meta in db.execute("SELECT provider,dataset,partition_key,path,metadata FROM partitions").fetchall():
+            parts.setdefault((p,d,k), []).append((path,json.loads(meta)))
     rows = []
     with duckdb.connect(":memory:") as db:
         db.execute("SET TimeZone='UTC'")
@@ -27,11 +29,11 @@ def coverage(root, plan_id):
             state = states.get(req.key)
             part = parts.get((req.provider,req.dataset,req.key))
             observed = {}
-            rejected = {}
+            rejected = metadata.get(req.key, {}).get("rejected_symbols", {})
             if state and state[1]=="complete":
-                if not part:
+                if not part or len(part)!=1:
                     raise RuntimeError("Missing partition "+req.key)
-                path,meta = part
+                path,meta = part[0]
                 rejected = meta.get("rejected_symbols",{})
                 observed = {s:(n,a,b) for s,n,a,b in db.execute(
                     "SELECT symbol,count(*),min(timestamp),max(timestamp) FROM read_parquet(?) GROUP BY symbol",
@@ -41,7 +43,7 @@ def coverage(root, plan_id):
                 status = ("pending" if state is None else
                           "provider_rejected" if symbol in rejected else
                           "observed" if n else
-                          "empty_unknown" if state[1]=="empty" else "no_observations")
+                          "empty_unknown" if state[1]=="empty" and req.key not in metadata else "no_observations")
                 rows.append(dict(batch_id=req.key,provider=req.provider,dataset=req.dataset,
                     symbol=symbol,requested_start=req.start,requested_end=req.end,
                     status=status,bar_count=n,first_observed=a,last_observed=b,
