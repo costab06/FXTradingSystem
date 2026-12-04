@@ -20,7 +20,7 @@ class HistoricalReader:
         self.root = Path(root).resolve()
 
     def read(self, provider, dataset, *, keys, time_column, start, end,
-             symbols=None, symbol_column="symbol", retrieved_as_of=None, validated_only=True):
+             symbols=None, symbol_column="symbol", retrieved_as_of=None, validated_only=True, date_only=False):
         """Read a half-open interval [start,end), collapsing identical rows.
 
         Keys must include the observation time and all instrument identifiers.
@@ -69,7 +69,13 @@ class HistoricalReader:
             raise ValueError("No matching validated catalog partitions" if validated_only else "No matching catalog partitions")
         # Release catalog connection before scanning immutable data.
         sql = f"SELECT DISTINCT * FROM read_parquet(?, union_by_name=true) WHERE {t}>=? AND {t}<?"
-        params = [paths, a.to_pydatetime(), b.to_pydatetime()]
+        if date_only:
+            if a.tzinfo is not None or b.tzinfo is not None or a != a.normalize() or b != b.normalize():
+                raise ValueError("Date-only boundaries must be naive midnight dates")
+            sql = f"SELECT DISTINCT * FROM read_parquet(?, union_by_name=true) WHERE CAST({t} AS DATE)>=? AND CAST({t} AS DATE)<?"
+            params = [paths, a.date(), b.date()]
+        else:
+            params = [paths, a.to_pydatetime(), b.to_pydatetime()]
         if symbols is not None:
             symbols = list(symbols)
             sql += f" AND {s} IN (SELECT unnest(?))"
