@@ -16,6 +16,7 @@ from shared.correlation.registry import CorrelationRegistry
 from fxtrading.data.contracts import HistoricalRequest, HistoricalResult
 from fxtrading.data.options_adapter import OptionsAdapter
 from fxtrading.data.equity_adapter import EquityAdapter
+from fxtrading.data.macro_adapter import MacroAdapter
 from fxtrading.data.catalog import catalog_lock, locked_catalog
 from fxtrading.data.store import DataStore
 from .acquisition import acquire_request
@@ -27,7 +28,9 @@ PLAN, BATCH, PLANNED, COMPLETED, VALIDATED, FAILED = (
 PLAN_COMPLETE = "data.history.plan.validated"
 ADAPTERS = {("alpaca","option_bulk_1Day"): OptionsAdapter(),
             ("alpaca","equity_bulk_1Day_iex"): EquityAdapter(),
-            ("alpaca","equity_bulk_1Day_sip"): EquityAdapter()}
+            ("alpaca","equity_bulk_1Day_sip"): EquityAdapter(),
+            ("fred","observations"): MacroAdapter(),
+            ("alfred","observations"): MacroAdapter(vintage=True)}
 
 
 def decode(p):
@@ -149,6 +152,9 @@ async def run(args):
         job={"provider":"alpaca","dataset":"equity_bulk_1Day_"+args.feed,
              "arguments":{"start":args.start,"end":args.end,"symbols":args.symbols,
                           "batch_size":args.batch_size,"feed":args.feed}}
+        if args.dataset in ("fred", "alfred"):
+            job={"provider":args.dataset,"dataset":"observations",
+                 "arguments":{"start":args.start,"end":args.end,"symbols":args.symbols}}
         record=await registry.create(PLAN,datetime.now(timezone.utc),job)
         await bus.publish(STREAM,EventEnvelope(event_type=PLAN,source_agent="historical-cli",
             correlation_id=record.correlation_id,payload=job))
@@ -167,6 +173,7 @@ def main():
     g=p.add_mutually_exclusive_group()
     g.add_argument("--symbols",nargs="+")
     g.add_argument("--all-symbols",action="store_true")
+    p.add_argument("--dataset",choices=["equities","fred","alfred"],default="equities")
     p.add_argument("--feed",choices=["iex","sip"],default="sip")
     p.add_argument("--batch-size",type=int,default=100)
     asyncio.run(run(p.parse_args()))
