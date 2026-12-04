@@ -28,11 +28,13 @@ class EquityAdapter:
                    "APCA-API-SECRET-KEY": os.environ["APCA_API_SECRET_KEY"]}
         remaining = list(request.symbols)
         rejected = {}
+        aliases = {}
         frame = pd.DataFrame()
         with httpx.Client(headers=headers, timeout=90) as client:
             while remaining:
                 try:
-                    frame = fetch(client, remaining, request.start, request.end, equity_feed=feed)
+                    aliases = {}
+                    frame = fetch(client, remaining, request.start, request.end, equity_feed=feed, symbol_aliases=aliases)
                     break
                 except InvalidEquitySymbol as exc:
                     symbol = str(exc)
@@ -41,7 +43,7 @@ class EquityAdapter:
         return HistoricalResult(request, frame, {"symbols":list(request.symbols),
             "start":request.start,"end":request.end,"feed":feed,
             "adjustment":"raw","asof":"-","schema_version":1,
-            "accepted_symbols":remaining,"rejected_symbols":rejected})
+            "accepted_symbols":remaining,"rejected_symbols":rejected,"response_symbol_aliases":aliases})
 
     def validate(self, result):
         report = OptionsAdapter().validate(result)
