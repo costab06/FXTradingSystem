@@ -18,6 +18,7 @@ from fxtrading.data.options_adapter import OptionsAdapter
 from fxtrading.data.equity_adapter import EquityAdapter
 from fxtrading.data.macro_adapter import MacroAdapter
 from fxtrading.data.fx_adapter import FXAdapter
+from fxtrading.data.fx_minute_adapter import FXMinuteAdapter
 from fxtrading.data.catalog import catalog_lock, locked_catalog
 from fxtrading.data.store import DataStore
 from .acquisition import acquire_request
@@ -32,7 +33,8 @@ ADAPTERS = {("alpaca","option_bulk_1Day"): OptionsAdapter(),
             ("alpaca","equity_bulk_1Day_sip"): EquityAdapter(),
             ("fred","observations"): MacroAdapter(),
             ("alfred","observations"): MacroAdapter(vintage=True),
-            ("oanda","fx_daily"): FXAdapter()}
+            ("oanda","fx_daily"): FXAdapter(),
+            ("oanda","fx_minute"): FXMinuteAdapter()}
 
 
 def decode(p):
@@ -157,8 +159,8 @@ async def run(args):
         if args.dataset in ("fred", "alfred"):
             job={"provider":args.dataset,"dataset":"observations",
                  "arguments":{"start":args.start,"end":args.end,"symbols":args.symbols}}
-        if args.dataset == "fx":
-            job={"provider":"oanda","dataset":"fx_daily",
+        if args.dataset in ("fx","fx-minute"):
+            job={"provider":"oanda","dataset":"fx_daily" if args.dataset=="fx" else "fx_minute",
                  "arguments":{"start":args.start,"end":args.end,"symbols":args.symbols}}
         record=await registry.create(PLAN,datetime.now(timezone.utc),job)
         await bus.publish(STREAM,EventEnvelope(event_type=PLAN,source_agent="historical-cli",
@@ -178,7 +180,7 @@ def main():
     g=p.add_mutually_exclusive_group()
     g.add_argument("--symbols",nargs="+")
     g.add_argument("--all-symbols",action="store_true")
-    p.add_argument("--dataset",choices=["equities","fred","alfred","fx"],default="equities")
+    p.add_argument("--dataset",choices=["equities","fred","alfred","fx","fx-minute"],default="equities")
     p.add_argument("--feed",choices=["iex","sip"],default="sip")
     p.add_argument("--batch-size",type=int,default=100)
     asyncio.run(run(p.parse_args()))
