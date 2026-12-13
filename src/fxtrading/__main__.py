@@ -5,9 +5,60 @@ from pathlib import Path
 from . import __version__
 
 
+def _add_factors_subcommand(sub):
+    fp = sub.add_parser("factors", help="Factor analytics: acquire, validate, benchmark, infer")
+    fsub = fp.add_subparsers(dest="factors_command")
+    for name, help_text in (
+        ("acquire", "Download, normalize and register Kenneth French Library datasets"),
+        ("validate", "Validate continuity and cross-dataset consistency"),
+        ("benchmarks", "Fit CAPM/FF3/Carhart4/FF5 to size-BM portfolios"),
+        ("inference", "Run Newey-West HAC and GRS tests"),
+        ("industry_stability", "FF5 industry alpha stability: periods, comparison, rolling"),
+        ("pipeline", "Run full acquire → validate → benchmark → inference pipeline"),
+    ):
+        sp = fsub.add_parser(name, help=help_text)
+        sp.add_argument("--data-dir", default="data/factors",
+                        help="Factor data root (default: data/factors/)")
+        sp.add_argument("--store-dir", default="data/multiasset",
+                        help="DataStore root (default: data/multiasset/)")
+    return fp
+
+
+def _run_factors(args):
+    import json
+    from fxtrading.data.store import DataStore
+    from fxtrading.workflows.factors import (
+        acquire_and_register,
+        validate_factors,
+        run_benchmarks,
+        run_inference,
+        run_industry_stability,
+        run_full_pipeline,
+    )
+
+    store = DataStore(args.store_dir)
+
+    dispatch = {
+        "acquire": lambda: acquire_and_register(store, args.data_dir + "/staging"),
+        "validate": lambda: validate_factors(args.data_dir + "/staging"),
+        "benchmarks": lambda: run_benchmarks(store, args.data_dir),
+        "inference": lambda: run_inference(store, args.data_dir),
+        "industry_stability": lambda: run_industry_stability(store, args.data_dir),
+        "pipeline": lambda: run_full_pipeline(store, args.data_dir + "/staging", args.data_dir),
+    }
+    fn = dispatch.get(args.factors_command)
+    if fn is None:
+        cmds = ", ".join(dispatch.keys())
+        print(f"Usage: fxtrading factors {{{cmds}}}")
+        return
+    result = fn()
+    print(json.dumps(result, indent=2, default=str))
+
+
 def main():
     parser = argparse.ArgumentParser(prog="fxtrading")
     sub = parser.add_subparsers(dest="command")
+    _add_factors_subcommand(sub)
     p = sub.add_parser("research", help="Run offline statistical arbitrage research")
     for name in ("start", "train-end", "validation-end", "end", "output"):
         p.add_argument("--"+name, required=True)
@@ -27,6 +78,9 @@ def main():
     from .backtest.cli import configure, run
     configure(sub.add_parser("backtest", help="Run daily portfolio simulation"))
     args = parser.parse_args()
+    if args.command == "factors":
+        _run_factors(args)
+        return
     if args.command == "backtest":
         run(args, parser)
         return

@@ -1,0 +1,32 @@
+FXTradingSystem — Factors Package
+
+The source code in this package (src/fxtrading/factors/ and
+src/fxtrading/factors/sources/) is derived from FactorAgents-private,
+originally authored by Bruno Costa and licensed under the Apache License,
+Version 2.0.
+
+   Copyright 2026 Bruno Costa
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+Source repository: FactorAgents-private
+Source commit:     d1a3fd8ffd92b94789982430745d0ba3aae96d70
+Migration date:    2026-12-11
+
+Third-party data notice
+-----------------------
+This package can download data from the Kenneth R. French Data Library
+(https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html).
+That data is for academic and educational research.  Redistribution rights
+are not established.  Do not commit or redistribute downloaded French Library
+datasets (raw ZIPs or derived Parquet files).
