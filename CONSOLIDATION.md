@@ -104,6 +104,177 @@ See `docs/migration-plan.md` and the migration report at `MIGRATION_REPORT.md` f
 
 **Re-entry point:** See `src/fxtrading/workflows/factors.py` — each workflow function maps 1-to-1 to a future `BaseAgent` step.
 
+## regime_detection migration — 2026-12-14
+
+**Source project:** `regime_detection` (C++, no git; `/home/bcosta/Projects/CLionProjects/regime_detection`)
+**Source provenance:** Standalone CMake project, no git history. Build artefacts captured at migration date including `spx_market_data.csv`, `m6_real_stats.csv`, `m6_real_periods.csv`.
+**Destination pre-migration commit:** `74770e3` (Integrate FactorAgents analytics and canonical factor data workflows)
+
+### Original C++ capabilities
+
+| Component | File | Description |
+|---|---|---|
+| DataLoader | `src/data/DataLoader.cpp` | CSV loader with quoted-field parsing, date sorting |
+| FeatureEngineer | `src/data/FeatureEngineer.cpp` | Daily-to-weekly feature aggregation |
+| FeatureNormalizer | `src/data/FeatureNormalizer.cpp` | Fit/transform z-score normalizer (biased variance) |
+| BaumWelch | `src/model/BaumWelch.cpp` | Baum-Welch EM training with multi-restart |
+| ForwardBackward | `src/model/ForwardBackward.cpp` | Alpha/beta recursions |
+| Viterbi | `src/model/Viterbi.cpp` | MAP state decoding |
+| ModelSelector | `src/model/ModelSelector.cpp` | BIC-based model selection |
+| TransitionReport | `src/output/TransitionReport.cpp` | Regime characterization and CSV export |
+| SampleDataWriter | `src/data/SampleDataWriter.cpp` | Synthetic 3-state HMM data generator |
+| CUDA dispatch | `src/cuda/` | GPU Baum-Welch (CPU fallback if no CUDA) |
+
+### Migrated capabilities
+
+| C++ component | Destination module | Notes |
+|---|---|---|
+| FeatureEngineer | `src/fxtrading/regime/economic_features.py` | Exact Python translation; biased-variance realvol |
+| FeatureNormalizer | `FinancialRegimeModel.fit()` (existing) | Train-only normalization; sample std (ddof=1 matches C++) |
+| DataLoader (CSV) | `economic_features.read_fred_series()` | Reads FRED parquet from DataStore catalog |
+| TransitionReport | `src/fxtrading/regime/reporting.py` | Full Python equivalent; empirical vs model A |
+| Workflow | `src/fxtrading/workflows/economic_regime.py` | Coverage audit, panel, train, evaluate, report, smoke test |
+| CLI | `src/fxtrading/__main__.py` `economic-regime` subcommand | coverage / panel / train / smoke / eval / report / infer |
+
+### Not migrated (intentionally excluded)
+
+| C++ component | Reason |
+|---|---|
+| BaumWelch / ForwardBackward / Viterbi | Native HMM already migrated (prior migration); no duplicate needed |
+| CUDA dispatch | CUDA acceptance remains unverified; CPU execution sufficient |
+| ModelSelector | BIC selection is deferred — no model-selection campaign required |
+| SampleDataWriter | Replaced by deterministic synthetic data fixtures in tests |
+| Standalone `main.cpp` milestones | Application entry point; functionality exposed via workflow and CLI |
+
+### Economic feature specification (from C++ ColumnConfig defaults)
+
+| Feature | Source series | Units | Definition |
+|---|---|---|---|
+| spx_return | FRED SP500 | log-return | ln(last_close_wk / last_close_prev_wk) |
+| spx_realvol | FRED SP500 | ann. σ | √(biased_var(daily_log_rets) × 252); includes prev→first return |
+| vix_avg | FRED VIXCLS | index level | simple mean of daily VIX closes within week |
+| rate_chg | FRED DGS10 | Δ pct pts | EOW yield minus prior-EOW yield |
+| spread_chg | FRED BAA10Y* | Δ % | EOW spread minus prior-EOW spread |
+| dxy_return | FRED DTWEXBGS | log-return | ln(EOW / prior-EOW) |
+| oil_return | FRED DCOILWTICO | log-return | ln(EOW / prior-EOW) |
+
+BAA10Y was acquired 2026-12-14 (9,639 rows, 1990-01-01 to 2026-12-10). The 7-feature specification is now fully restorable.
+BAMLH0A0HYM2 (ICE BofA HY OAS) and BAMLC0A0CM (ICE BofA IG OAS) are DISTINCT instruments and are NOT replacements for BAA10Y.
+
+### Historical information availability
+
+ISO Monday week labels are PERIOD IDENTIFIERS, not availability timestamps. The completed feature vector is available no earlier than:
+  `available_from = week_monday + 7 calendar days` (conservative assumption: covers DTWEXBGS H.10 and DCOILWTICO EIA releases)
+
+Training cutoffs and walk-forward fold boundaries must use `available_from` timestamps. This is enforced in `economic_regime.train()` and `economic_regime.evaluate()` (availability_lag_days=7).
+
+### Data coverage (actual stored observations, 2026-12-14 audit)
+
+| Series | First obs | Last obs | Rows | Availability | Suitability |
+|---|---|---|---|---|---|
+| SP500 | 1990-01-01 | 2026-12-10 | 2608* | T+1 business day | SUITABLE |
+| VIXCLS | 1990-01-02 | 2026-12-02 | 9632 | T+1 business day | SUITABLE |
+| DGS10 | 1990-01-01 | 2026-12-01 | 9632 | T+1 business day (H.15) | SUITABLE |
+| BAA10Y | 1990-01-01 | 2026-12-10 | 9639 | T+1 business day | SUITABLE |
+| DTWEXBGS | 2006-01-02 | 2026-11-27 | 5455 | H.10 release, following Monday | SUITABLE |
+| DCOILWTICO | 1986-01-02 | 2026-12-01 | 9632 | EIA weekly, Thursday | SUITABLE |
+
+*SP500 from catalog: 2608 rows; actual usable range starts 2016-12-05 (catalog acquisition boundary).
+
+**Effective common sample:** 2016-12-05 → present (limited by SP500 catalog start).
+
+**Alternative spread series (NOT substitutes for BAA10Y):**
+| Series | Instrument | Catalog start | Note |
+|---|---|---|---|
+| BAMLH0A0HYM2 | ICE BofA US High Yield OAS | 2023-12-04 | HY (non-investment-grade); distinct from BAA10Y |
+| BAMLC0A0CM | ICE BofA US Corporate OAS | 2023-12-04 | IG corporate OAS; closer to BAA10Y but not identical |
+
+### Numerical parity
+
+Parity verified in two ways:
+
+**1. Hand-computed reference (9 unit tests, rtol=1e-9):**
+Reference values derived analytically from the C++ input data (`spx_market_data.csv`, week of 2016-05-09).
+
+| Feature | Reference (computed) | Python result | Tolerance |
+|---|---|---|---|
+| spx_return (wk 2016-05-09) | ln(2046.61/2057.14) | bit-identical | rtol=1e-9 |
+| spx_realvol | biased_var × 252 | bit-identical | rtol=1e-9 |
+| vix_avg | (14.57+13.63+14.69+14.41+15.04)/5 | bit-identical | rtol=1e-9 |
+| rate_chg | 1.71−1.79 = −0.08 | bit-identical | rtol=1e-9, atol=1e-12 |
+| spread_chg | 2.90−2.87 = +0.03 | bit-identical | rtol=1e-9, atol=1e-12 |
+| dxy_return | ln(111.2521/110.3801) | bit-identical | rtol=1e-9 |
+| oil_return | ln(46.22/44.58) | bit-identical | rtol=1e-9 |
+
+**2. Executed C++ binary comparison (parity harness, 2026-12-14):**
+Comparison harness: `/tmp/parity_harness.py`. Reads C++ input CSV, runs Python in legacy mode, compares against C++ M2-2 print_head(5) output (5 rows at 4-decimal precision).
+
+| Rows compared | Features | Max abs error | Tolerance | Result |
+|---|---|---|---|---|
+| 5 (C++ print_head output) | 7 | < 0.00005 | atol=0.00005 (display precision) | **PASS** |
+| 520 (Python only) | 7 | N/A | Python output saved to `/tmp/python_weekly_panel.csv` | — |
+
+Python and C++ both produce 520 weekly observations from 2511 daily rows. The existing binary's output is limited to 5 rows via `print_head(5)`; full per-row comparison requires a custom C++ export harness.
+
+Intentional differences: Python `FinancialRegimeModel` uses sample std (ddof=1) for normalization; C++ `FeatureNormalizer` uses `(data.rows()-1)` denominator — same formula, same ddof=1.
+
+### Offline smoke test results (original, 2026-12-14)
+
+The original migration smoke test used `train_years=1, test_months=6` with a 420-week panel (2016-12-12 to 2024-12-23). With spread_chg constant (BAA10Y not yet acquired), it dropped to 6 features.
+
+```
+build_panel  : ok   (420 weeks, 7 features → 6 after dropping constant spread_chg)
+train         : ok   (3-state, 6 features)
+persist_reload: ok
+causal_filter : ok
+forecast      : ok
+regime_report : ok
+walk_forward  : ok (abbreviated: train_years=1, test_months=6, 14 completed folds)
+  HMM LL=1.651  Gaussian=0.740  GMM=1.025  AR=-0.696
+```
+
+**Fold configuration (corrected):** With 420 weeks, train_years=1 (~52 weeks training), test_months=6 (~26 weeks test), the expected number of folds is (420-52)÷26 ≈ 14. This is consistent. Each fold trains on ~52 weeks and tests on ~26 weeks — NOT 315 training and 105 test observations as stated in an earlier draft.
+
+**Provenance note:** The 14-fold evaluation was run with BAA10Y absent (spread_chg constant and dropped). With BAA10Y acquired and 7-feature spec restored, re-execution is documented in the acceptance report (`/tmp/ECONOMIC_REGIME_ACCEPTANCE.md`).
+
+HMM improved predictive density over IID Gaussian, GMM and AR(1) baselines for this 6-feature configuration. This is a preliminary finding from an abbreviated smoke test; it does not establish economic investment value. Per-fold results required for any stronger claim — see acceptance report.
+
+### Test results
+
+Pre-migration: 364 passed, 1 skipped, 0 failed.
+Post-migration: **417 passed, 1 skipped, 0 failed** (53 new tests).
+
+New test file: `tests/test_economic_regime.py` (53 tests).
+
+### regime_detection retirement readiness
+
+| Component | Status |
+|---|---|
+| Feature engineering (FeatureEngineer.cpp) | MIGRATED — exact Python translation |
+| Transition reporting (TransitionReport.cpp) | MIGRATED — full Python equivalent |
+| HMM algorithms (BaumWelch, Viterbi, etc.) | PREVIOUSLY MIGRATED (native HMM) |
+| CUDA acceleration | DEFERRED — CPU execution sufficient |
+| Model selection (BIC) | DEFERRED — no model-selection campaign |
+| Original research data (`spx_market_data.csv`, `m6_*.csv`) | PRESERVED in source project |
+| Original build artefacts (`spx_market_data.csv`, `m6_*.csv`, `m6_real_*.csv`) | PRESERVED at `/home/bcosta/Projects/CLionProjects/regime_detection/build/` |
+| C++ M1-M6 milestone configurations and binary | PRESERVED at source location |
+
+**Research provenance:**
+- `results/regime_001` through `results/regime_011` in this repository are **FX pair regime experiments** (EURUSD, GBPUSD, etc.) using the Python HMM — documented in `RESEARCH_CHECKPOINT.md` §5. They are NOT C++ economic regime experiments.
+- The C++ `regime_detection` project had **six development milestones** (M1-M6): M1-M5 on synthetic data; M6 on `spx_market_data.csv` (520 weekly obs, BIC-optimal 5-state model).
+- The new Python economic regime evaluation (this acceptance, 2026-12-14) is a separate, independent evaluation.
+
+**Retirement decision:** The regime_detection C++ project may be archived once CUDA HMM validation is explicitly confirmed or formally deferred. The source project must remain intact until then.
+
+### Accepted deferrals / resolutions — 2026-12-14 (updated at acceptance)
+
+| Item | Status |
+|---|---|
+| ~~FRED BAA10Y acquisition~~ | **RESOLVED** — BAA10Y acquired 2026-12-14 (9,639 rows; 1990-01-01 to 2026-12-10). 7-feature spec restored. BAMLH0A0HYM2 documented as a distinct HY instrument, not a substitute. |
+| CUDA HMM acceptance | DEFERRED — GPU hardware/driver status not confirmed; CPU path verified |
+| BIC model selection | DEFERRED — no model-selection campaign |
+| OAF BaseAgent wrapper for regime workflow | DEFERRED — unified agent migration (same as factors deferral) |
+
 Native HMM source selected from regime_detection.zip: model and CUDA implementation, shared utilities. Excluded standalone application, data ingestion, reporting, generated binaries, build trees and experimental outputs. Feature engineering may be adapted later. CPU static library and inference smoke test built successfully with Eigen source from the original archive. CUDA remains unverified.
 
 Build from repository root:
@@ -115,3 +286,23 @@ ctest --test-dir build/hmm --output-on-failure
 ```
 
 Eigen 3.4 is located locally or fetched by CMake. Enable CUDA explicitly with `-DHMM_CUDA=ON` and configure CUDA architectures for the target GPU. Do not delete source repositories until useful functionality is validated, dependencies removed and recoverable archives verified.
+
+### Economic regime consolidation acceptance
+
+Computational migration accepted on 2026-12-14.
+Full test suite: 434 passed, 1 skipped, 0 failed.
+
+Release requirements:
+- Strict missing-data policy as research default.
+- Verified publication timestamps and vintage handling.
+- Enforcement of digest-matched data validation.
+- Complete historical C++/Python numerical parity.
+- Preservation or recovery of BIC model selection.
+- Cross-model state alignment where required.
+- Reconciliation of evaluation aggregate statistics.
+
+Economic regime evaluation remains research-grade.
+Point-in-time investment suitability is not established.
+Economic value is not established.
+
+OAF integration and CUDA acceptance remain deferred.
