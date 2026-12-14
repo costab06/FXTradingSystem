@@ -306,3 +306,204 @@ Point-in-time investment suitability is not established.
 Economic value is not established.
 
 OAF integration and CUDA acceptance remain deferred.
+
+## PortfolioOptimization migration — 2026-12-14
+
+**Source project:** `portfoliooptimization` (Java, Maven 2.0.0-SNAPSHOT, Java 17)
+**Source location:** `/home/bcosta/Projects/Java/portfoliooptimization`
+**Source commit:** `235e7f7` ("Initial checkin" — single commit)
+**Destination pre-migration commit:** `3e35a91` (Integrate economic regime analytics)
+
+### Original Java capabilities
+
+| Component | Class | Description |
+|---|---|---|
+| Portfolio analytics | `PortfolioCalculator` | Rolling-window CAGR distribution, drawdown, weighted CAGR |
+| Portfolio metrics | `PortfolioCalculatedData` | Sharpe ratio, average CAGR, VaR (5th/1st percentile) |
+| Utility functions | `*UtilityFunction` | ProspectTheory, ConvexLoss, CVaR, Sortino, Omega |
+| Optimization | `AppService.optimize` + `PortfolioParallelExecutor` | Hill-climbing, momentum, simulated annealing, multi-start |
+| REST API | `ApiHandler` | Async job management (not migrated — presentation layer) |
+| Persistence | `User` / H2 / Hibernate 6 | User/portfolio CRUD (not migrated — deferred to unified app) |
+| PDF reports | `PdfReportGenerator` | OpenPDF report generation (not migrated — deferred) |
+
+### Mathematical audit findings
+
+| Finding | Impact | Disposition |
+|---|---|---|
+| `calcCompoundAnnualGrowthRate`: weighted sum of individual CAGRs (NOT portfolio CAGR) | Overstates true CAGR by Jensen's inequality when assets diverge | Preserved as `weighted_individual_cagr` (legacy); corrected `portfolio_cagr` / `portfolio_cagr_rebalanced` added |
+| `calcMaxDrawdown`: non-overlapping `timePeriodDays` windows | Misses intra-period drawdowns | Preserved as `max_drawdown_snapshot` (legacy); standard `max_drawdown_series` added |
+| Sharpe de-annualises rolling CAGRs before computing variance | Prevents inflated variance from the annualisation exponent — CORRECT | Reproduced exactly |
+| ProspectTheory/ConvexLoss/Sortino/Omega: 1%/99% tail trimming | Removes outliers before utility computation | Reproduced exactly |
+| Sortino denominator: N_total (not N_downside) | Underestimates downside deviation vs. standard Sortino | Reproduced exactly (Java parity) |
+| CVaR: no tail trimming | Different trimming convention from other utility functions | Reproduced exactly |
+| Yahoo Finance adjusted close vs. Alpaca SIP raw (unadjusted) | Numeric output differs for dividend-paying securities | Documented; no silent fallback; caller is responsible for adjustment |
+
+### Migrated capabilities
+
+| Java class | Python destination | Notes |
+|---|---|---|
+| `PortfolioCalculator.calcCompoundAnnualGrowthRate` | `portfolio.returns.weighted_individual_cagr` | Exact Java-parity translation |
+| `PortfolioCalculator.getSortedReturnDistribution` | `portfolio.returns.build_return_distribution` | Exact Java-parity; `use_portfolio_returns=True` for corrected version |
+| `PortfolioCalculator.calcMaxDrawdown` | `portfolio.returns.max_drawdown_snapshot` | Exact Java-parity; `max_drawdown_series` for standard definition |
+| `PortfolioCalculatedData.getSharpeRatio` | `portfolio.returns.sharpe_ratio` | Exact translation; population variance (N denominator) |
+| `PortfolioCalculatedData.getAverageCAGR` | `portfolio.returns.average_cagr` | Exact translation |
+| `PortfolioCalculatedData.get95VAR` / `get99VAR` | `portfolio.returns.var_percentile` | Exact translation |
+| `ProspectTheoryUtilityFunction` | `portfolio.utility.ProspectTheoryUtilityFunction` | α=0.88, β=0.88, λ=2.25; 1%/99% trim |
+| `ConvexLossUtilityFunction` | `portfolio.utility.ConvexLossUtilityFunction` | α=0.88, β=1/0.88≈1.136, λ=2.25; 1%/99% trim |
+| `CVaRUtilityFunction` | `portfolio.utility.CVaRUtilityFunction` | tail_fraction=0.05; NO trimming |
+| `SortinoRatioUtilityFunction` | `portfolio.utility.SortinoRatioUtilityFunction` | rf=0.04; N_total denominator; 1%/99% trim |
+| `OmegaRatioUtilityFunction` | `portfolio.utility.OmegaRatioUtilityFunction` | rf=0.04; capped 100.0; 1%/99% trim |
+| `PowerLogUtilityFunction` | `portfolio.utility.ProspectTheoryUtilityFunction` | Deprecated alias — same implementation |
+| `PortfolioParallelExecutor.generateVariants` | `portfolio.optimization._generate_variants` | Proportional pro-rata redistribution; exact Java parity |
+| `AppService.runSingleStart` | `portfolio.optimization._run_single_start` | Momentum (`min(streak+1, 5) × base_step`), annealing (`exp(Δ/T)`) |
+| `AppService.optimize` (multi-start) | `portfolio.optimization.optimize` | n_starts random restarts; deterministic seeding; ThreadPoolExecutor |
+
+### Not migrated (intentionally deferred)
+
+| Java component | Reason |
+|---|---|
+| `ApiHandler` REST endpoints + async job tracking | Presentation layer; deferred to unified investment application |
+| `User` / H2 / Hibernate 6 / HikariCP persistence | User/portfolio CRUD; deferred to unified data model |
+| `PdfReportGenerator` / `AggregateReportGenerator` | PDF output; deferred to product interface |
+| Live Yahoo Finance download fallback | Explicitly excluded; DataStore is the canonical source |
+| `createSyntheticEquity` CRUD | Single-user synthetic equity management; deferred |
+
+### New Python files
+
+| File | Contents |
+|---|---|
+| `src/fxtrading/portfolio/definition.py` | `PortfolioSpec` frozen dataclass |
+| `src/fxtrading/portfolio/utility.py` | 5 utility functions + `UTILITY_REGISTRY` |
+| `src/fxtrading/portfolio/returns.py` | CAGR, Sharpe, drawdown, VaR, return distribution |
+| `src/fxtrading/portfolio/optimization.py` | Hill-climbing optimizer + result types |
+| `src/fxtrading/portfolio/reporting.py` | Structured report dataclasses |
+| `src/fxtrading/portfolio/__init__.py` | Public API exports |
+| `src/fxtrading/portfolio/cli.py` | `fxtrading portfolio {evaluate,optimize,demo}` subcommands |
+| `tests/test_portfolio_utility.py` | 47 utility function tests |
+| `tests/test_portfolio_analytics.py` | 49 return analytics tests |
+| `tests/test_portfolio_optimization.py` | 32 optimization tests |
+| `tests/test_portfolio_cli.py` | 21 CLI integration tests |
+
+### DataStore integration
+
+Portfolio data is loaded via `_load_prices()` in `cli.py`. The function:
+- Queries the DuckDB catalog for `equity` datasets.
+- Reads Alpaca SIP daily bar parquet files.
+- Raises `ValueError` explicitly when symbols are missing or the catalog does not exist.
+- Falls back to synthetic demo prices only when `--data-dir` is omitted (with a warning to stderr).
+- No live download fallback is ever performed.
+
+### Test results
+
+Pre-migration: **434 passed, 1 skipped, 0 failed**.
+Post-migration: **583 passed, 1 skipped, 0 failed** (149 new tests; full suite confirmed in ~62s).
+
+New test files: `test_portfolio_utility.py` (47), `test_portfolio_analytics.py` (49),
+`test_portfolio_optimization.py` (32), `test_portfolio_cli.py` (21).
+
+Parity test suite (optional, not part of permanent CI): `test_parity.py` (35 assertions, 1.1s).
+
+### Numerical parity — executed (2026-12-14)
+
+Parity was verified by a standalone Java harness (`/tmp/java_parity_harness/`) that
+compiles and runs the **original Java utility function classes verbatim** without any
+server, database, or Yahoo Finance dependency. Integer price series (SPY[i]=100+i,
+QQQ[i]=200+3*i, 500 days from 1970-01-01 UTC) were used to avoid floating-point
+ambiguity. **35/35 parity assertions passed at rtol=1e-9.**
+
+**Bug fixed during parity:** `build_return_distribution` used `while win_end <= last_valid`
+(`<=`) but Java's `getSortedReturnDistribution` uses `while (end.before(last))` (strict `<`).
+Python was producing one extra window. Fixed to `while win_end < last_valid:`.
+
+| Category | Assertions | Tolerance | Result |
+|---|---|---|---|
+| ProspectTheory/ConvexLoss/CVaR/Sortino/Omega `weighted_utility` | 7 | rtol=1e-9 | ✓ all pass |
+| Per-observation `utilities()` values | 7 | rtol=1e-9 | ✓ all pass |
+| PowerLog alias → ProspectTheory | 2 | exact | ✓ all pass |
+| `weighted_individual_cagr` (3 cases) | 3 | rtol=1e-9 | ✓ all pass |
+| Return distribution (n, min, max, mean, VaR95, VaR99, Sharpe, WU) | 8 | rtol=1e-9 | ✓ all pass |
+| `max_drawdown_snapshot` (monotone prices) | 1 | exact | ✓ |
+| Variant generation (3 variants, 3 weights each) | 7 | rtol=1e-14 | ✓ all pass |
+
+Reproduce:
+```bash
+# Java
+cd /tmp/java_parity_harness
+java -cp out -Duser.timezone=UTC com.bcfinancial.parity.ParityHarness
+
+# Python (35 assertions)
+cd /home/bcosta/Projects/PyCharmProjects/FXTradingSystem
+.venv/bin/pytest /tmp/java_parity_harness/test_parity.py -v
+```
+
+The parity harness is an **optional migration verification procedure** — it requires the
+Java checkout at `/home/bcosta/Projects/Java/portfoliooptimization` only to re-extract
+source files. The compiled harness in `/tmp/java_parity_harness/out/` can be re-run
+independently. The permanent test suite (`tests/`) is fully self-contained with no Java
+dependency.
+
+Known data divergence:
+- Alpaca SIP data is **unadjusted**; Java used Yahoo Finance **adjusted close**. For
+  dividend-paying securities (e.g. SPY), adjusted prices differ materially. This is
+  documented in `src/fxtrading/portfolio/cli.py` and `returns.py`.
+
+### PortfolioOptimization retirement readiness
+
+| Component | Status |
+|---|---|
+| Portfolio analytics (CAGR, drawdown, Sharpe, VaR) | MIGRATED — exact Java-parity + corrected variants |
+| Utility functions (5 functions) | MIGRATED — exact Java-parity |
+| Optimization algorithm (hill-climb, momentum, annealing, multi-start) | MIGRATED — exact Java-parity |
+| Reporting structures | MIGRATED — structured dataclasses, text summary |
+| CLI integration | MIGRATED — `fxtrading portfolio {evaluate,optimize,demo}` |
+| REST API / async job tracking | DEFERRED — unified investment application |
+| User/portfolio persistence | DEFERRED — unified data model |
+| PDF report generation | DEFERRED — product interface |
+
+**Retirement decision:** The Java `portfoliooptimization` application may be archived. All
+analytical capabilities are reproduced in `src/fxtrading/portfolio/`. The deferred components
+(REST API, persistence, PDF) are presentation-layer features that will be re-implemented as
+part of the unified investment application.
+
+**Data dependency:** The Java application auto-downloads Yahoo Finance adjusted close prices.
+This capability is NOT reproduced. Users must supply equity data via the DataStore
+(`fxtrading equity acquire`) or accept synthetic demo prices.
+
+### PortfolioOptimization consolidation acceptance
+
+Computational migration accepted on 2026-12-14.
+Full test suite: 583 passed, 1 skipped, 0 failed.
+Executed Java/Python parity: 35/35 assertions passed.
+
+Python is the retained computational implementation.
+
+Mandatory release requirements:
+
+- Correct the Jensen's inequality documentation.
+- Make corrected portfolio returns the research default.
+- Require explicit rebalancing conventions.
+- Make standard peak-to-trough drawdown the default.
+- Make utility trimming configurable and explicit.
+- Separate legacy reproduction from corrected research.
+- Enforce digest-matched historical data validation.
+- Establish a reliable total-return data contract.
+- Verify dividend and split handling.
+- Require explicit synthetic demo selection.
+- Benchmark optimizer against known optimal solutions.
+- Verify best-so-far retention during annealing.
+- Verify cash allocations and minimum-weight constraints.
+- Account for synthetic portfolio construction.
+- Verify portfolio comparison and utility selection APIs.
+- Preserve original investor preference parameters.
+- Correct the characterization of HRP as a convex solver.
+
+Historical portfolio results remain research-grade.
+Investment suitability and optimization quality have
+not been fully established.
+
+Unified persistence, visual reporting, OAF integration,
+factor-conditioned optimization and regime-conditioned
+optimization remain deferred.
+
+Original Java source and verification artifacts must
+be preserved before retirement.

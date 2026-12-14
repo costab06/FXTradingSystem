@@ -1,0 +1,29 @@
+ M CONSOLIDATION.md
+ M src/fxtrading/__main__.py
+?? .idea/
+?? OAF_Financial_Data_Article_Notes.docx
+?? cutoff]
+?? src/fxtrading/portfolio/
+?? tests/test_portfolio_analytics.py
+?? tests/test_portfolio_cli.py
+?? tests/test_portfolio_optimization.py
+?? tests/test_portfolio_utility.py
+3e35a91 Integrate economic regime analytics and historical evaluation workflows
+74770e3 Integrate FactorAgents analytics and canonical factor data workflows
+fa84af2 Document recovered quantitative research checkpoint
+abec518 Retry transient OANDA minute requests within monthly acquisition batch
+8198108 Test minute partition planning and sparse coverage validation
+ CONSOLIDATION.md          | 131 ++++++++++++++++++++++++++++++++++++++++++++++
+ src/fxtrading/__main__.py |   8 +++
+ 2 files changed, 139 insertions(+)
+===== FULL TEST SUITE =====
+........................................................................ [ 12%]
+........................................................................ [ 24%]
+........................................................................ [ 36%]
+...................................................s.................... [ 49%]
+........................................................................ [ 61%]
+........................................................................ [ 73%]
+........................................................................ [ 86%]
+........................................................................ [ 98%]
+........                                                                 [100%]
+583 passed, 1 skipped in 70.10s (0:01:10)

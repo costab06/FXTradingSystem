@@ -220,6 +220,8 @@ def main():
     p.add_argument("--no-validation", action="store_true", help="Continuous walk-forward test windows")
     from .backtest.cli import configure, run
     configure(sub.add_parser("backtest", help="Run daily portfolio simulation"))
+    from .portfolio.cli import add_parser as _add_portfolio_parser
+    _add_portfolio_parser(sub)
     args = parser.parse_args()
     if args.command == "factors":
         _run_factors(args)
@@ -229,6 +231,12 @@ def main():
         return
     if args.command == "backtest":
         run(args, parser)
+        return
+    if args.command == "portfolio":
+        if hasattr(args, "func"):
+            args.func(args)
+        else:
+            parser.print_help()
         return
     if args.command is None:
         print(f"FXTradingSystem {__version__}")
