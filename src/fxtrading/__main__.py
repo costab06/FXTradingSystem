@@ -222,6 +222,8 @@ def main():
     configure(sub.add_parser("backtest", help="Run daily portfolio simulation"))
     from .portfolio.cli import add_parser as _add_portfolio_parser
     _add_portfolio_parser(sub)
+    from .fundamental.cli import add_parser as _add_fundamental_parser
+    _add_fundamental_parser(sub)
     args = parser.parse_args()
     if args.command == "factors":
         _run_factors(args)
@@ -237,6 +239,10 @@ def main():
             args.func(args)
         else:
             parser.print_help()
+        return
+    if args.command == "fundamental":
+        from .fundamental.cli import run as _run_fundamental
+        _run_fundamental(args, parser)
         return
     if args.command is None:
         print(f"FXTradingSystem {__version__}")

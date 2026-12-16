@@ -507,3 +507,313 @@ optimization remain deferred.
 
 Original Java source and verification artifacts must
 be preserved before retirement.
+
+## InvestmentIntelligence migration — 2026-12-14
+
+**Source repositories:**
+- `InvestmentIntelligence` (public) — commit `10515f3` ("Initial public release: InvestmentIntelligence v1.0.0")
+- `InvestmentIntelligence-private` (private) — commit `9bf7a33` ("Prepare InvestmentIntelligence v1.0.0 release")
+
+Both repos are functionally identical (only whitespace differences in 4 files). Private repo contains additional research artifacts (`.bak` files, zip archives, config JSONs) that are not part of the package code.
+
+**Destination pre-migration commit:** `4015330` (Integrate portfolio analytics and investor utility optimization)
+
+### Architecture preserved
+
+Evidence-grounded investment analysis in four stages:
+1. **Evidence acquisition** — `report.py`: deterministic 5-year financial history from SEC CompanyFacts (us-gaap XBRL); stable finding IDs (F001, F002, …); numerical tolerance matching
+2. **Deterministic analysis** — `financial_diagnostics.py`, `historical_intelligence.py`, `investigation_registry.py`: signal computation (CAGR, year-over-year, FCF trends) with no LLM involvement
+3. **LLM interpretation** — `analyst.py`, `analyst_v*.py`, `historical_reasoning.py`: structured generation with 2-attempt retry and logical/sufficiency gates
+4. **Claim verification** — `analyst.py` `verify_claims()`: tolerance-matching LLM claims against the evidence catalog; `evidence_integrity.py`: post-evaluation audit removing uncited statements
+
+### Migrated source files
+
+| Source module | Destination | Notes |
+|---|---|---|
+| `investment_intelligence/report.py` | `fundamental/report.py` | No changes |
+| `investment_intelligence/analyst.py` | `fundamental/analyst.py` | No changes |
+| `investment_intelligence/analyst_v043.py` | `fundamental/analyst_v043.py` | No changes |
+| `investment_intelligence/analyst_v044.py` | `fundamental/analyst_v044.py` | No changes |
+| `investment_intelligence/analyst_v050.py` | `fundamental/analyst_v050.py` | No changes |
+| `investment_intelligence/analyst_v060.py` | `fundamental/analyst_v060.py` | No changes |
+| `investment_intelligence/business_model.py` | `fundamental/business_model.py` | No changes |
+| `investment_intelligence/capital_investigation.py` | `fundamental/capital_investigation.py` | Fixed absolute import: `from investment_intelligence.business_model` → `from .business_model` |
+| `investment_intelligence/cash_flow_evidence.py` | `fundamental/cash_flow_evidence.py` | No changes |
+| `investment_intelligence/claim_validation.py` | `fundamental/claim_validation.py` | No changes |
+| `investment_intelligence/dimension_routing.py` | `fundamental/dimension_routing.py` | No changes |
+| `investment_intelligence/earnings_quality.py` | `fundamental/earnings_quality.py` | No changes |
+| `investment_intelligence/evaluation_framework_v1.yaml` | `fundamental/evaluation_framework_v1.yaml` | No changes |
+| `investment_intelligence/evidence_integrity.py` | `fundamental/evidence_integrity.py` | No changes |
+| `investment_intelligence/evidence_orchestration.py` | `fundamental/evidence_orchestration.py` | No changes |
+| `investment_intelligence/evidence_quality.py` | `fundamental/evidence_quality.py` | No changes |
+| `investment_intelligence/evidence_reconciliation.py` | `fundamental/evidence_reconciliation.py` | No changes |
+| `investment_intelligence/evidence_retrieval.py` | `fundamental/evidence_retrieval.py` | No changes |
+| `investment_intelligence/final_report.py` | `fundamental/final_report.py` | No changes |
+| `investment_intelligence/financial_diagnostics.py` | `fundamental/financial_diagnostics.py` | Fixed absolute import: `from investment_intelligence.investigation_registry` → `from .investigation_registry` |
+| `investment_intelligence/historical_cli.py` | `fundamental/historical_cli.py` | No changes |
+| `investment_intelligence/historical_integration.py` | `fundamental/historical_integration.py` | No changes |
+| `investment_intelligence/historical_intelligence.py` | `fundamental/historical_intelligence.py` | No changes |
+| `investment_intelligence/historical_reasoning.py` | `fundamental/historical_reasoning.py` | No changes |
+| `investment_intelligence/industry_context.py` | `fundamental/industry_context.py` | No changes |
+| `investment_intelligence/industry_corroboration.py` | `fundamental/industry_corroboration.py` | No changes |
+| `investment_intelligence/industry_hypothesis.py` | `fundamental/industry_hypothesis.py` | No changes |
+| `investment_intelligence/industry_resolver.py` | `fundamental/industry_resolver.py` | No changes |
+| `investment_intelligence/industry_sources.py` | `fundamental/industry_sources.py` | No changes |
+| `investment_intelligence/investigation_registry.py` | `fundamental/investigation_registry.py` | No changes |
+| `investment_intelligence/json_recovery.py` | `fundamental/json_recovery.py` | No changes |
+| `investment_intelligence/logical_gate.py` | `fundamental/logical_gate.py` | No changes |
+| `investment_intelligence/market.py` | `fundamental/market.py` | No changes |
+| `investment_intelligence/phase17_cli.py` | `fundamental/phase17_cli.py` | No changes |
+| `investment_intelligence/phase17_validation.py` | `fundamental/phase17_validation.py` | No changes |
+| `investment_intelligence/run.py` | `fundamental/run.py` | Bulk-replaced `from investment_intelligence.` → `from .`; MarketDataAgents import retained as external dependency doc |
+| `investment_intelligence/statement_retry.py` | `fundamental/statement_retry.py` | No changes |
+| `benchmark/runner.py` + `benchmark/questions.json` | `fundamental/benchmark/runner.py` + `fundamental/benchmark/questions.json` | Copied verbatim; self-contained stdlib-only quality harness |
+
+New file: `fundamental/cli.py` — `fxtrading fundamental {evidence,analyze,verify,history,demo,audit-html}` subcommands (no equivalent in source; new CLI layer).
+New file: `fundamental/__main__.py` — package entry point.
+
+### External dependencies (not absorbed)
+
+| Dependency | Disposition | Reason |
+|---|---|---|
+| `secagent>=0.2.0,<0.3.0` | EXTERNAL — install with `pip install -e /path/to/SECAgents` | Not on PyPI; EdgarClient, CompanyFacts API, SEC filing retrieval |
+| `marketdataagents` (Redis runtime) | EXTERNAL — `market.py` accepts pre-fetched JSON | Redis Streams acquisition cycle not migrated; `run.py` documents the boundary |
+| `openagentfabric` (LLMClient) | ALREADY PRESENT in venv (pinned `ec73d1ac`) | Shared with FXTradingSystem |
+
+### MarketDataAgents disposition
+
+`market.py` performs pure data integration of a pre-fetched `market_data.json` and has no live Redis calls. It was kept as-is. The MarketDataAgents Redis Streams acquisition cycle (`agents/runtime.py`) is an external orchestration runtime — it is NOT migrated to FXTradingSystem. The boundary is documented in `fundamental/run.py` and `fundamental/__init__.py`.
+
+MarketDataAgents retirement prerequisites: (1) confirm all consumers of `market_data.json` can operate without it; (2) confirm no other package imports from `marketdataagents`; (3) this is explicitly deferred.
+
+### Test migration
+
+| Source file | Destination | Notes |
+|---|---|---|
+| `tests/test_analyst.py` | `tests/test_fundamental_analyst.py` | Imports updated |
+| `tests/test_analyst_v042.py` | `tests/test_fundamental_analyst_v042.py` | Imports updated |
+| `tests/test_analyst_v043.py` | `tests/test_fundamental_analyst_v043.py` | Imports updated |
+| `tests/test_analyst_v044.py` | `tests/test_fundamental_analyst_v044.py` | Imports updated |
+| `tests/test_analyst_v050.py` | `tests/test_fundamental_analyst_v050.py` | Imports updated |
+| `tests/test_analyst_v060.py` | `tests/test_fundamental_analyst_v060.py` | Imports updated; fixed cross-test import `from test_analyst_v050` → `from test_fundamental_analyst_v050` |
+| `tests/test_bea_response_shapes.py` | `tests/test_fundamental_bea_response_shapes.py` | Imports updated |
+| `tests/test_capital_investigation.py` | `tests/test_fundamental_capital_investigation.py` | Imports updated |
+| `tests/test_claim_validation_v072.py` | `tests/test_fundamental_claim_validation_v072.py` | Imports updated |
+| `tests/test_dimension_routing.py` | `tests/test_fundamental_dimension_routing.py` | Imports updated |
+| `tests/test_evidence_integrity_v084.py` | `tests/test_fundamental_evidence_integrity_v084.py` | Imports updated |
+| `tests/test_evidence_reconciliation_v083.py` | `tests/test_fundamental_evidence_reconciliation_v083.py` | Imports updated |
+| `tests/test_evidence_retrieval_v07.py` | `tests/test_fundamental_evidence_retrieval_v07.py` | Imports updated |
+| `tests/test_historical_integration_v081.py` | `tests/test_fundamental_historical_integration_v081.py` | Imports updated |
+| `tests/test_historical_intelligence.py` | `tests/test_fundamental_historical_intelligence.py` | Imports updated |
+| `tests/test_historical_reasoning.py` | `tests/test_fundamental_historical_reasoning.py` | Imports updated |
+| `tests/test_industry_corroboration.py` | `tests/test_fundamental_industry_corroboration.py` | Imports updated |
+| `tests/test_industry_hypothesis.py` | `tests/test_fundamental_industry_hypothesis.py` | Imports updated |
+| `tests/test_investigation_registry.py` | `tests/test_fundamental_investigation_registry.py` | Imports updated |
+| `tests/test_json_recovery.py` | `tests/test_fundamental_json_recovery.py` | Imports updated |
+| `tests/test_logical_gate.py` | `tests/test_fundamental_logical_gate.py` | Imports updated |
+| `tests/test_phase17_validation.py` | `tests/test_fundamental_phase17_validation.py` | Imports updated |
+| `tests/test_report.py` | `tests/test_fundamental_report.py` | Imports updated |
+| `tests/test_report_v043.py` | `tests/test_fundamental_report_v043.py` | Imports updated |
+| `tests/test_report_v044.py` | `tests/test_fundamental_report_v044.py` | Imports updated |
+| `tests/test_report_v050.py` | `tests/test_fundamental_report_v050.py` | Imports updated |
+| `tests/test_report_v060.py` | `tests/test_fundamental_report_v060.py` | Imports updated |
+| `tests/test_report_v072.py` | `tests/test_fundamental_report_v072.py` | Imports updated |
+| `tests/test_report_v07.py` | `tests/test_fundamental_report_v07.py` | Imports updated |
+| `tests/test_report_v082.py` | `tests/test_fundamental_report_v082.py` | Imports updated |
+| `tests/test_report_v085.py` | `tests/test_fundamental_report_v085.py` | Imports updated |
+| `tests/test_report_v085_mda.py` | `tests/test_fundamental_report_v085_mda.py` | Imports updated |
+| `tests/test_stabilization_v085.py` | `tests/test_fundamental_stabilization_v085.py` | Imports updated; manually fixed sys.modules mock paths and `from fxtrading.fundamental import historical_reasoning` |
+| `tests/test_statement_retry_v0711.py` | `tests/test_fundamental_statement_retry_v0711.py` | Imports updated; manually fixed `patch('fxtrading.fundamental.statement_retry._complete', ...)` |
+| `tests/test_sufficiency_gate.py` | `tests/test_fundamental_sufficiency_gate.py` | Imports updated |
+| `tests/test_twelve_dimensions.py` | `tests/test_fundamental_twelve_dimensions.py` | Imports updated |
+| `tests/test_validation_pass_rate.py` | `tests/test_fundamental_validation_pass_rate.py` | Imports updated |
+| `tests/test_verdict.py` | `tests/test_fundamental_verdict.py` | Imports updated |
+| `tests/test_verdict_v085.py` | `tests/test_fundamental_verdict_v085.py` | Imports updated |
+| `tests/test_benchmark.py` | `tests/test_fundamental_benchmark.py` | Import updated: `from benchmark.runner` → `from fxtrading.fundamental.benchmark.runner` |
+
+### CLI integration
+
+`fxtrading fundamental` subcommand added to `src/fxtrading/__main__.py`. Sub-subcommands:
+
+| Subcommand | Operation | Notes |
+|---|---|---|
+| `evidence` | Build 5-year financial report from SEC filing JSON | Requires `--filing` path and `--ticker`; offline |
+| `analyze` | Run LLM analysis over evidence catalog | Requires `--model`/`--base-url`; offline until invoked |
+| `verify` | Verify LLM claims against evidence catalog | Deterministic; offline |
+| `history` | Compute multi-year historical signals | Deterministic; offline |
+| `demo` | Offline end-to-end demo with fixture data | No LLM, no SEC download; shows full pipeline |
+| `audit-html` | Render audit HTML from analysis JSON | Offline |
+
+### Test results
+
+Pre-migration: **583 passed, 1 skipped, 0 failed**.
+Post-migration: **761 passed, 1 skipped, 0 failed** (178 new tests; full suite confirmed in ~62s).
+
+New test files: 41 `tests/test_fundamental_*.py` files (40 migrated + 1 new benchmark).
+
+### InvestmentIntelligence retirement readiness
+
+| Component | Status |
+|---|---|
+| Evidence acquisition and report building (report.py) | MIGRATED |
+| Evidence catalog and claim verification (analyst.py) | MIGRATED |
+| Deterministic financial diagnostics (financial_diagnostics.py) | MIGRATED |
+| Historical signals and investigation registry | MIGRATED |
+| 12-dimension evaluation framework | MIGRATED |
+| BM25 evidence retrieval (offline) | MIGRATED |
+| JSON recovery and retry logic | MIGRATED |
+| Quality benchmark harness | MIGRATED |
+| CLI layer | NEW — `fxtrading fundamental` |
+| MarketDataAgents Redis runtime | EXTERNAL — not migrated; boundary documented |
+| SEC filing streaming | EXTERNAL — requires `secagent` package |
+
+**Retirement decision:** InvestmentIntelligence (public) may be archived. InvestmentIntelligence-private contains research artifacts (benchmark zips, bea_setup, config JSONs) that must be inventoried before archival.
+
+**Data dependency:** SEC CompanyFacts data requires the `secagent` package (`pip install -e /path/to/SECAgents`). No change to the secagent repository.
+
+### InvestmentIntelligence consolidation acceptance
+
+Computational migration accepted on 2026-12-14.
+Full test suite: **761 passed, 1 skipped, 0 failed**.
+Fundamental test parity: 178/178 tests pass (matches InvestmentIntelligence original count).
+
+Evidence-grounded pipeline and claim verification architecture are preserved exactly.
+Point-in-time integrity (evidence cutoff, filing vintage) must be enforced at the caller level.
+Investment suitability and analytical quality have not been fully established.
+
+Mandatory release requirements:
+
+- Enforce as-of date discipline (no future filing leakage).
+- Verify evidence catalog ID stability across fiscal year boundaries.
+- Add negative tests for fabricated financial values and invalid evidence.
+- Establish a stable schema version contract for all pipeline outputs.
+- Document and enforce the evidence cutoff / `--as-of` parameter consistently.
+- Verify LLM claim verification tolerance for edge-case numeric formats.
+- Confirm MarketDataAgents boundary is enforced (no live Redis calls from tests).
+- Inventory InvestmentIntelligence-private research artifacts before archival.
+
+SECAgents and OpenAgentFabric remain independent external dependencies.
+
+## InvestmentIntelligence integration completion — 2026-12-16
+
+**Pre-completion tests:** 761 passed, 1 skipped, 0 failed
+**Post-completion tests:** 820 passed, 1 skipped, 0 failed (+59 new tests)
+
+### Changes since source-code migration (2026-12-14)
+
+**MarketDataAgents dependency eliminated:**
+- `fundamental/market_reader.py` — NEW: reads equity daily prices from DataStore (HistoricalReader)
+- `fundamental/run.py` — `run_cycle` removed; replaced with `market_reader.read_market_data()`; `store` parameter added
+- `fundamental/cli.py` — `--store` option added to `evidence` subcommand
+- `fundamental/market.py` — MarketDataAgents-specific error message and Yahoo Finance limitation note updated
+- `fundamental/__init__.py` — documentation updated; MarketDataAgents removed from external dependencies
+
+**Benchmark runner updated:**
+- `fundamental/benchmark/runner.py` — `run_pipeline()` subprocess updated from `investment_intelligence.run` to `fxtrading.fundamental.run`
+
+**New test files:**
+- `tests/test_fundamental_evidence_verification.py` — 42 tests: fabricated values, invalid IDs, units, periods, conflicting evidence, missing evidence, market data validation, prompt injection, as-of enforcement, ID stability
+- `tests/test_fundamental_integration.py` — 17 tests: end-to-end offline pipeline with fixture CompanyFacts and mocked LLM
+
+### Portable dependencies
+
+| Package | Installation |
+|---|---|
+| secagent | `pip install git+https://github.com/costab06/SECAgents.git@v0.2.0` or `pip install -e /path/to/SECAgents` |
+| openagentfabric | Already in `pyproject.toml` (pinned commit `ec73d1ac`) |
+
+### Evidence identifier scope
+
+E001-style IDs are **report-local and positional**: assigned sequentially within one `build_catalog()` call. They are stable within a single report run but are not globally stable across reports for different companies, dates, or fiscal years. This is a documented scope, not a bug.
+
+### As-of cutoff enforcement
+
+`build_report()` enforces `filed <= as_of` before including any SEC fact. Restatements filed after the as_of date are excluded. The original filing (filed before cutoff) is used. Filing-date provenance is not retained at the individual catalog entry level (mandatory release requirement).
+
+### InvestmentIntelligence-private research artifact inventory
+
+The private repo contains unique live pipeline outputs that cannot be reproduced without re-running:
+- 41 `reports/` directories: MSFT phase 5–17 analyses, benchmark v1 (MSFT), benchmark v2 (NVDA)
+- Phase archives (phases 1–17 source snapshots as zip files)
+- Version archives (v0.8.1–v0.8.5)
+- MSFT-specific config: `config/msft-industry-mapping.json`, `msft-industry-claims.json`, `msft-industry-hypotheses.json`
+- BEA setup artifacts: `bea_setup/discover_bea.py`, `bea-candidates.txt`
+
+**No credentials found in project files.** `BEA_API_KEY` is read from environment only.
+SEC filing data is public domain. Reports must be preserved before archival.
+
+### Outstanding mandatory release requirements
+
+1. Evidence IDs are positional — establish stable hash-based IDs or document as report-local contract (documented as report-local scope; not changed)
+2. Catalog entries lack per-entry filing-date provenance (deferred; as-of cutoff enforced at report level)
+3. Unadjusted price basis must appear explicitly in valuation multiples in report Markdown (present in limitations; deferred from inline Markdown)
+4. ~~`sec_narrative.py` and `sec_disclosure_retrieval.py` absent from `fundamental/`~~ — **resolved 2026-12-16**: both modules migrated
+5. BEA integration requires offline fixture-based testing (5 tests in `test_fundamental_bea_response_shapes.py`; live API tests remain deferred)
+6. Tolerance floor of 0.005 absolute creates wide band for small-cap metrics (documented limitation; not a defect)
+
+### Completion acceptance
+
+Integration accepted on 2026-12-16.
+Full test suite: **820 passed, 1 skipped, 0 failed**.
+MarketDataAgents runtime dependency eliminated.
+Offline evidence verification tests: 42 tests.
+End-to-end offline integration: 17 tests.
+Research archival inventory: complete.
+
+Acceptance report: `/tmp/INVESTMENT_INTELLIGENCE_ACCEPTANCE.md`
+
+---
+
+## InvestmentIntelligence Migration Closeout (2026-12-16)
+
+### Restored missing modules
+
+Both modules were present in the public InvestmentIntelligence repo but missed during the original
+migration copy loop. Migrated to `src/fxtrading/fundamental/`:
+
+| File | Lines | Purpose |
+|------|-------|---------|
+| `sec_narrative.py` | 213 | SEC narrative bridge: SECAgents parsed.json → v0.6 evidence matrix |
+| `sec_disclosure_retrieval.py` | 191 | Passage-level lexical retrieval over already-fetched parsed filings |
+
+No import changes required: both files used relative imports in the source repo.
+
+### Private test files migrated
+
+| Private test | Migrated to | Tests |
+|-------------|-------------|-------|
+| `test_industry_context.py` | `test_fundamental_industry_context.py` | 5 |
+| `test_phase17.py` | `test_fundamental_phase17.py` | 4 |
+
+Both files had unique coverage not present in the main test suite.
+Import path updated from `investment_intelligence.` to `fxtrading.fundamental.`.
+
+### Benchmark runner
+
+`benchmark/runner.py` subprocess target corrected to `fxtrading.fundamental.run`
+(was `investment_intelligence.run` — would have failed without the package installed).
+
+### Portable dependencies
+
+SECAgents documented via repository URL in `src/fxtrading/fundamental/__init__.py`:
+```
+pip install git+https://github.com/costab06/SECAgents.git@v0.2.0
+```
+No absolute paths. OAF already pinned by commit hash in `pyproject.toml`.
+
+### Research archival
+
+InvestmentIntelligence-private archived to `/home/bcosta/Projects/PyCharmProjects/FinancialProjectArchives/`:
+- `InvestmentIntelligence-private-9bf7a33.bundle` — complete git history (5 refs, 5 commits)
+- `InvestmentIntelligence-private-reports-2026-12-16.tar.gz` — reports, artifacts, BEA config, READMEs
+- `SHA256SUMS` — integrity checksums for both files
+- `INVENTORY.md` — full archive inventory and provenance record
+
+Credential scan: no hardcoded credential values found in source files.
+Bundle verified: `git bundle verify` passes; complete history confirmed.
+
+### Closeout test results
+
+Full suite after all closeout changes: **820 passed, 1 skipped, 0 failed**.
+
+Closeout report: `/tmp/INVESTMENT_INTELLIGENCE_CLOSEOUT.md`
