@@ -16,6 +16,7 @@ allow-direct-references = true
 dev = ["pytest>=8.0", "ruff>=0.4", "duckdb>=1.1", "pyarrow>=16"]
 data = ["duckdb>=1.1", "pyarrow>=16"]
 native = ["pybind11>=2.13,<4"]
+server = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "pydantic-settings>=2.0"]
 
 [project.scripts]
 fxtrading = "fxtrading.__main__:main"

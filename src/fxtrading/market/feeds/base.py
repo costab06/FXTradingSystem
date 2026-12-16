@@ -82,3 +82,14 @@ class FXPriceFeed(ABC):
         """
         ...  # pragma: no cover
 
+    @abstractmethod
+    async def place_order(
+        self,
+        pair: str,
+        side: str,
+        quantity: float,
+        order_type: str = "MARKET",
+        limit_price: float | None = None,
+    ) -> dict:
+        """Submit an order and return the raw provider response."""
+        ...  # pragma: no cover
