@@ -817,3 +817,57 @@ Bundle verified: `git bundle verify` passes; complete history confirmed.
 Full suite after all closeout changes: **820 passed, 1 skipped, 0 failed**.
 
 Closeout report: `/tmp/INVESTMENT_INTELLIGENCE_CLOSEOUT.md`
+
+---
+
+## FXMarket migration — 2026-12-16
+
+**Source repository:** `FXMarket` (`git@github.com:costab06/FXMarket.git`)
+**Source commit:** `6703e550be18df2afaaee9c3f5824d0340691641` (master HEAD)
+**FXTradingSystem commit:** `adbfa87`
+
+### Capability classification
+
+| Capability | Classification | Disposition |
+|------------|----------------|-------------|
+| Quote, AggregatedQuote, FeedStatus | Already present | Kept FXTradingSystem version (JPY check improved) |
+| Execution model (Side/OrderType/OrderStatus/OrderRequest/Fill/RoutingDecision) | Unique | Migrated to `market/models.py` |
+| MarketAggregator | Already present (identical) | No change needed |
+| SmartOrderRouter | Unique | Migrated to `market/sor.py` |
+| FXPriceFeed ABC | Present; `place_order()` missing | Added abstract method to `market/feeds/base.py` |
+| DukascopyHistory | Present; FXTradingSystem version superior | Kept FXTradingSystem version |
+| OANDAFeed | Unique | Migrated to `market/feeds/oanda.py` |
+| FIX stub, IB stub | Research artifact | Migrated verbatim to `market/feeds/` |
+| Settings (pydantic-settings) | Unique | Migrated to `market/settings.py` |
+| StrategyBase/StrategyContext | Unique | Migrated to `market/strategy/base.py` |
+| StrategyRunner | Unique | Migrated to `market/strategy/runner.py` |
+| StrategyManager | Unique | Migrated to `market/strategy/manager.py` |
+| Tick backtester + Wallet | Unique | Migrated to `market/strategy/backtest.py` |
+| FastAPI server + browser GUI | Unique | Migrated to `market/server/` |
+| HFF library (7 modules) | Already present (identical) | No migration needed |
+| AFML library (9 of 10 modules) | Already present (identical) | No migration needed |
+| `afml/hrp.py` `_quasi_diag` | Present but buggy in FXMarket | Fixed scipy-free impl in `afml/hrp.py` |
+
+### Defect resolved: afml/hrp.py _quasi_diag()
+
+FXMarket introduced a scipy-free `_quasi_diag()` with a node-ID mismatch bug:
+`n_leaves = link[-1,3] - link.shape[0]` = 1 for any n, causing all internal nodes
+to be stored at keys 1, 2, 3, ... while scipy references them as n, n+1, n+2, ...
+The late-stage merges looked up wrong keys and assembled invalid leaf lists.
+
+This was not caught in FXMarket because HRP tests require scipy's `ml` optional extra
+(those tests were skipped in FXMarket's venv). The correct formula:
+`n_leaves = link.shape[0] + 1`, root at key `2 * n_leaves - 2`.
+All 6 HRP tests pass after the fix.
+
+### Archive
+
+FXMarket archived to `FinancialProjectArchives/FXMarket-6703e55.bundle`
+(SHA-256: `6dd19b4fccbe4628910869181d084474c1e00f14ea7790e2c39f2641b718f87f`).
+`.env` with real OANDA practice credentials is gitignored and not in the bundle.
+FXMarket is **read-only archival** as of 2026-12-16.
+
+### Test results
+
+Full suite after migration: **820 passed, 1 skipped, 0 failed** (baseline unchanged).
+Migration report: `/tmp/FXMARKET_MIGRATION_REPORT.md`
