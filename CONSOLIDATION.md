@@ -871,3 +871,53 @@ FXMarket is **read-only archival** as of 2026-12-16.
 
 Full suite after migration: **820 passed, 1 skipped, 0 failed** (baseline unchanged).
 Migration report: `/tmp/FXMARKET_MIGRATION_REPORT.md`
+
+### Acceptance closeout — 2026-12-16
+
+**New test files:** `tests/test_market_execution.py` (73 tests), `tests/test_market_server.py` (20 tests)
+
+#### Task 1 — Original test reconciliation (216 FXMarket tests)
+
+| Test file | Count | Classification | FXTradingSystem coverage |
+|-----------|-------|----------------|--------------------------|
+| `test_hff.py` | 58 | Already covered | `tests/test_hff.py` (identical) |
+| `test_afml.py` | 116 (110+6 skipped) | Already covered | `tests/test_afml.py` (all 116 now pass) |
+| `test_market.py` TestQuote + TestMarketAggregator | 10 | Already covered | `tests/test_market.py` |
+| `test_market.py` TestSmartOrderRouter | 5 | **Unique → migrated** | `tests/test_market_execution.py` |
+| `test_market.py` TestOANDAFeed | 2 | **Unique → migrated** | `tests/test_market_execution.py` |
+| `test_dukascopy.py` | 21 | Already covered (fixed) | `tests/test_dukascopy.py` |
+
+FXMarket's 2 originally failing Dukascopy tests used `patch("httpx.AsyncClient")` which
+doesn't reach the persistent `_client` attribute; FXTradingSystem's tests add
+`hist._client = mock_client` directly — both pass.
+
+#### Task 2 — Deterministic offline functional coverage
+
+`tests/test_market_execution.py` (73 tests) covers: execution models, SmartOrderRouter,
+`_extract_fill_price`, OANDAFeed (parse + place_order mocked), StrategyBase/Context,
+Wallet (create/value/buy/sell), backtest engine (_update_pos, _metrics, run_backtest), StrategyManager.
+
+#### Task 3 — Numerical and behavioral parity
+
+`TestJPYPipParity` (5 tests): `pair.endswith("JPY")` confirmed correct vs old `"JPY" in pair`.
+`TestHRPQuasiDiag` (5 tests): fixed `_quasi_diag` returns n leaves, all in [0,n-1], siblings adjacent.
+
+#### Task 4 — Server packaging verification
+
+`tests/test_market_server.py` (20 tests, 19 passed + 1 skipped):
+- [server] deps importable (fastapi, uvicorn, pydantic-settings)
+- Lifespan startup/shutdown clean; GUI HTML on disk; all REST endpoints functional
+- **Safety confirmed**: POST /api/orders → REJECTED with no credentials; OANDAFeed not constructed
+
+#### Task 5 — Archive verification
+
+Untracked FXMarket files (`STRATEGY.txt`, `run.sh`, `strategies/`) contain no unique IP not
+already in the bundle or migrated to manager.py.
+`sha256sum --check` → all 3 archive files OK; `git bundle verify` → complete history confirmed.
+
+#### Acceptance test results
+
+**912 passed, 2 skipped, 0 failed** (from migration baseline 820: +73 execution tests, +19 server tests)
+
+Acceptance report: `/tmp/FXMARKET_ACCEPTANCE_REPORT.md`
+Acceptance test results: `/tmp/FXMARKET_ACCEPTANCE_TEST_RESULTS.txt`
